@@ -10,6 +10,7 @@ __pycache__/
 .pytest_cache/
 graphify-out/
 .cache/
+cache/
 
 # AI 모델
 models/
