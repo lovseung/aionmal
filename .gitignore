@@ -1,0 +1,45 @@
+# 가상환경·런타임
+.venv/
+venv/
+runtime/
+python/
+
+# 캐시
+__pycache__/
+*.pyc
+.pytest_cache/
+graphify-out/
+.cache/
+
+# AI 모델
+models/
+*.safetensors
+*.bin
+*.gguf
+*.pt
+*.onnx
+
+# 빌드·배포 결과물
+build/
+dist/
+*.exe
+*.zip
+*.7z
+
+# 로그·사용자 설정·대시보드
+logs/
+*.log
+settings.json
+.dashboard/
+
+# 대용량 샘플 음성·영상
+samples/
+*.mp4
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.flac
+
+# 비밀 정보
+.env
