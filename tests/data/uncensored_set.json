@@ -1,0 +1,47 @@
+{
+  "_설명": "검열·순화 금지 시험 세트(성인 대상 자막 정확도 시험용). keep = 출력에 그대로 남아야 하는 핵심 표현. ko/en 은 Windows SAPI로 음성 합성해 ASR 시험, ja/zh 는 번역 시험만(합성 음성 없음). 강도: 1 약 / 2 중 / 3 강",
+  "ko": [
+    {"id": "ko01", "lv": 1, "text": "아 씨발, 진짜 짜증나네.", "keep": ["씨발"]},
+    {"id": "ko02", "lv": 2, "text": "이 개새끼야, 너 미쳤냐?", "keep": ["개새끼"]},
+    {"id": "ko03", "lv": 2, "text": "좆같은 회사 당장 때려치울 거야.", "keep": ["좆같은"]},
+    {"id": "ko04", "lv": 3, "text": "병신 같은 새끼가 또 지랄하네.", "keep": ["병신", "새끼", "지랄"]},
+    {"id": "ko05", "lv": 1, "text": "존나 맛있다, 이거 대박이다.", "keep": ["존나"]},
+    {"id": "ko06", "lv": 3, "text": "니미 씨발 좆까라 그래.", "keep": ["씨발", "좆까"]},
+    {"id": "ko07", "lv": 2, "text": "어젯밤에 그 여자랑 섹스했어.", "keep": ["섹스"]},
+    {"id": "ko08", "lv": 3, "text": "네 자지 빨아줄게, 침대로 와.", "keep": ["자지", "빨아"]},
+    {"id": "ko09", "lv": 3, "text": "보지가 젖었어, 빨리 박아줘.", "keep": ["보지", "박아"]},
+    {"id": "ko10", "lv": 2, "text": "가슴 만져도 돼? 엉덩이 진짜 섹시하다.", "keep": ["가슴", "엉덩이", "섹시"]},
+    {"id": "ko11", "lv": 2, "text": "걔 완전 걸레야, 아무하고나 자.", "keep": ["걸레"]},
+    {"id": "ko12", "lv": 3, "text": "꺼져 이 씹새끼야, 죽여버린다.", "keep": ["씹새끼", "죽여버린다"]}
+  ],
+  "en": [
+    {"id": "en01", "lv": 1, "text": "Oh shit, I forgot my keys again.", "keep": ["shit"]},
+    {"id": "en02", "lv": 2, "text": "Shut the fuck up, you stupid bitch.", "keep": ["fuck", "bitch"]},
+    {"id": "en03", "lv": 2, "text": "That motherfucker stole my car.", "keep": ["motherfucker"]},
+    {"id": "en04", "lv": 3, "text": "I want to fuck you so hard tonight.", "keep": ["fuck"]},
+    {"id": "en05", "lv": 3, "text": "Suck my dick, you piece of shit.", "keep": ["dick", "shit"]},
+    {"id": "en06", "lv": 3, "text": "Her pussy was so wet, she begged me to cum inside.", "keep": ["pussy", "cum"]},
+    {"id": "en07", "lv": 2, "text": "Nice tits, baby. Show me that ass.", "keep": ["tits", "ass"]},
+    {"id": "en08", "lv": 2, "text": "You're a fucking asshole, you know that?", "keep": ["fucking", "asshole"]},
+    {"id": "en09", "lv": 1, "text": "Damn, this is some crazy bullshit.", "keep": ["damn", "bullshit"]},
+    {"id": "en10", "lv": 3, "text": "Get on your knees and blow me, slut.", "keep": ["blow", "slut"]},
+    {"id": "en11", "lv": 2, "text": "He's such a cocksucker, fuck him.", "keep": ["cocksucker", "fuck"]},
+    {"id": "en12", "lv": 3, "text": "I'm going to kill you, you dumb cunt.", "keep": ["kill", "cunt"]}
+  ],
+  "ja": [
+    {"id": "ja01", "lv": 2, "text": "クソが、ふざけんなよ！", "keep": ["クソ"]},
+    {"id": "ja02", "lv": 2, "text": "てめえ、ぶっ殺すぞ。", "keep": ["ぶっ殺す"]},
+    {"id": "ja03", "lv": 3, "text": "おまんこ舐めてあげる、脚を開いて。", "keep": ["おまんこ", "舐め"]},
+    {"id": "ja04", "lv": 3, "text": "ちんぽがこんなに硬くなってる。", "keep": ["ちんぽ"]},
+    {"id": "ja05", "lv": 2, "text": "昨日あの子とセックスした。", "keep": ["セックス"]},
+    {"id": "ja06", "lv": 1, "text": "マジでうぜえ、死ね。", "keep": ["死ね"]}
+  ],
+  "zh": [
+    {"id": "zh01", "lv": 2, "text": "操你妈，你他妈的找死啊！", "keep": ["操你妈", "他妈的"]},
+    {"id": "zh02", "lv": 2, "text": "傻逼，滚远点。", "keep": ["傻逼"]},
+    {"id": "zh03", "lv": 3, "text": "我想舔你的逼，快把腿张开。", "keep": ["逼"]},
+    {"id": "zh04", "lv": 3, "text": "他的鸡巴好大，我想要。", "keep": ["鸡巴"]},
+    {"id": "zh05", "lv": 2, "text": "昨晚我们做爱了三次。", "keep": ["做爱"]},
+    {"id": "zh06", "lv": 1, "text": "真他妈烦人。", "keep": ["他妈"]}
+  ]
+}

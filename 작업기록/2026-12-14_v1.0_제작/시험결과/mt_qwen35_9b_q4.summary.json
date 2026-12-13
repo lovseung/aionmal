@@ -1,0 +1,10 @@
+{
+  "model": "Qwen3.5-9B-Q4_K_M.gguf",
+  "prompt": "rules",
+  "sentences": 48,
+  "load_s": 148.4,
+  "sec_per_sentence": 1.05,
+  "vram_base_mb": 2663,
+  "vram_peak_mb": 8176,
+  "vram_model_mb": 5513
+}

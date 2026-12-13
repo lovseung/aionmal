@@ -34,6 +34,18 @@
   - 업로드한 뒤 파일 이름과 크기가 로컬 파일과 같은지 확인합니다.
 - 올리지 않는 것: 가상환경, 모델, 캐시, 빌드 결과물, `.dashboard/`, 로그, 비밀 정보, 대용량 샘플 음성·영상
 
+## 3-1. 배포 형태 (사용자 결정 2026-12-14)
+배포 형태는 **EXE Portable**과 **Setup 설치 프로그램** 두 가지입니다. 구조는 Stacy LipSync AI와 같습니다.
+- 실행: `runtime\`(embeddable Python 3.12.10)과 `launcher\launcher.cs`로 만든 `StacyOnmalAI.exe`가 `runtime\pythonw.exe -m onmal`을 실행합니다. 상대 경로를 쓰므로 폴더째 옮겨도 됩니다.
+- runtime 만들기: `python installer/setup_runtime.py`
+  - 버전을 고정한 목록은 `requirements.txt`입니다.
+  - `qwen-asr`는 `requirements-nodeps.txt`에 따로 두고 의존성 없이 설치합니다.
+- 빌드: `python installer/build.py portable|setup|release`
+  - 결과는 `dist\Portable\`, `dist\Setup\`, `dist\Release\v<버전>\`에 나옵니다. Release용 zip은 하나에 2GB 미만입니다.
+- 설치 프로그램 AppId GUID는 `244C8071-7E5B-463C-B350-AD8022F47A7B`입니다. 바꾸지 마세요. LipSync와 다른 값이어야 합니다.
+- 두 형태는 각각 따로 실행해 시험합니다. 시험하지 않은 형태는 완료로 보고하지 않습니다.
+- 캐시(`cache\`)와 모델(`models\`)은 작업 폴더 안에 둡니다. 두 폴더 모두 git에 올리지 않습니다.
+
 ## 4. 대시보드
 - 페이지: `G:\▶ 내가 만든 프로그램들(원본 폴더)\.dashboard\index.html`
 - 세션 파일: `.dashboard\sessions\*.json`

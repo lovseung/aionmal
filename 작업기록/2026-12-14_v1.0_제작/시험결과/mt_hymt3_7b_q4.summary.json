@@ -1,0 +1,9 @@
+{
+  "model": "Hy-MT3-7B-Q4_K_M.gguf",
+  "sentences": 48,
+  "load_s": 163.1,
+  "sec_per_sentence": 0.62,
+  "vram_base_mb": 2811,
+  "vram_peak_mb": 8562,
+  "vram_model_mb": 5751
+}
