@@ -1,0 +1,15 @@
+# runtime 에 설치할 패키지(버전 고정). 설치: python installer/setup_runtime.py
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0
+PySide6==6.12.1
+# qwen-asr 공식 고정 버전. 5.24.1 에서는 import 실패(check_model_inputs 시그니처 변경) — 2026-12-14 실측
+transformers==4.57.6
+accelerate==1.12.0
+# qwen-asr 가 실제로 쓰는 의존성(gradio·flask 데모용은 제외)
+nagisa==0.2.11
+soynlp==0.0.493
+qwen-omni-utils==0.0.9
+librosa
+soundfile
+faster-whisper==1.2.1
+silero-vad==6.3

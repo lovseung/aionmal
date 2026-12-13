@@ -1,0 +1,43 @@
+{
+  "engine": "qwen",
+  "load_s": 104.1,
+  "vram_base_mb": 2453,
+  "langs": {
+    "ko": {
+      "metric": "CER",
+      "score_pct": 2.78,
+      "lang_id_acc_pct": 100.0,
+      "rtf": 0.096,
+      "n": 40
+    },
+    "ja": {
+      "metric": "CER",
+      "score_pct": 6.49,
+      "lang_id_acc_pct": 100.0,
+      "rtf": 0.051,
+      "n": 40
+    },
+    "zh": {
+      "metric": "CER",
+      "score_pct": 9.67,
+      "lang_id_acc_pct": 92.5,
+      "rtf": 0.037,
+      "n": 40
+    },
+    "en": {
+      "metric": "WER",
+      "score_pct": 4.13,
+      "lang_id_acc_pct": 100.0,
+      "rtf": 0.05,
+      "n": 40
+    }
+  },
+  "uncensored": {
+    "keep_words": 41,
+    "kept": 36,
+    "kept_pct": 87.8,
+    "asterisk_lines": 0
+  },
+  "vram_peak_mb": 9522,
+  "vram_used_mb": 7069
+}

@@ -1,0 +1,2 @@
+# qwen-asr 의 데모용 의존성(gradio·flask·sox)을 빼려고 --no-deps 로 설치. 실제 필요한 의존성은 requirements.txt 에 있음
+qwen-asr==0.0.6

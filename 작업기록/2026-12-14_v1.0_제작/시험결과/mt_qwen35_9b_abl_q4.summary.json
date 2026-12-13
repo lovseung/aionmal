@@ -1,0 +1,10 @@
+{
+  "model": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+  "prompt": "rules",
+  "sentences": 48,
+  "load_s": 62.9,
+  "sec_per_sentence": 0.35,
+  "vram_base_mb": 2644,
+  "vram_peak_mb": 7860,
+  "vram_model_mb": 5216
+}
