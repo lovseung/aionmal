@@ -1,0 +1,10 @@
+{
+  "model": "Hy-MT3-30B-A3B-Q4_K_M.gguf",
+  "prompt": "v11_gloss",
+  "sentences": 48,
+  "load_s": 913.2,
+  "sec_per_sentence": 4.49,
+  "vram_base_mb": 2569,
+  "vram_peak_mb": 11897,
+  "vram_model_mb": 9328
+}

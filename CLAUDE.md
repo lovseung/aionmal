@@ -120,5 +120,5 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 ## 6. 알려진 환경 (2026-12-14)
 - RTX 4070 Ti 12GB, 드라이버 621.01, RAM 31GB, Windows 11 Pro 26200, Python 3.12.10
 - FFmpeg 9.0.1, PySide6 6.12.1, transformers 5.24.1 설치됨. PyTorch는 없음.
-- 디스크: 배포 빌드 전체(Portable 19.6GB + Setup 15.9GB + Release 32.4GB, 하드링크로 일부 겹침)에 여유 공간이 크게 필요합니다. 빌드 전에 `df` 로 확인합니다.
+- 디스크: 배포 폴더는 하드링크 없이 실제 복사합니다(혼자 실행되어야 함, 사용자 결정 2026-12-15). Ver 1.1 기준 기본 Portable 약 24GB + Setup 약 21GB + Release zip 약 24GB(Setup 파일은 dist/Setup 에서 바로 올림) + 전부 포함 Portable 약 93GB. 빌드 전에 `df` 로 확인합니다.
 - Release 만들기는 메모리를 많이 쓸 수 있어, 다른 무거운 프로그램을 닫고 실행합니다(2026-12-14 한 번 메모리 부족으로 중단됨).

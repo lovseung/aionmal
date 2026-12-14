@@ -1,4 +1,4 @@
-"""오프라인 시험: 배포본 런타임으로 ① 모델 4개 자체 점검(실제 불러오기·처리) ② 화면 경로 처음부터 끝까지(인식+정렬+번역+저장)를
+"""오프라인 시험: 배포본 런타임으로 ① 배포본에 든 모델 전부 자체 점검(실제 불러오기·처리) ② 화면 경로 처음부터 끝까지(인식+정렬+번역+저장)를
 인터넷을 막은 상태에서 돌리고, 시험 프로세스와 모든 자식 프로세스(llama-server 포함)의 네트워크 연결을 1초마다 기록해
 외부(127.0.0.1·::1 이외) 연결이 0건인지 확인한다.
 인터넷 막기: 관리자 권한 없이 할 수 있는 방법 — 모든 HTTP 접속을 닿지 않는 프록시(127.0.0.1:9)로 보내고 Hugging Face·transformers 오프라인 설정을 켠다.
@@ -52,7 +52,10 @@ def run(label, args):
 
 
 results = {}
-from_key = ["qwen-asr", "qwen-aligner", "whisper-turbo", "hy-mt3-7b"]
+sys.path.insert(0, str(dist))
+from onmal import models as _models  # noqa: E402  배포본에 실제로 들어 있는 모델을 모두 점검(기본 묶음·전부 포함 공통)
+from_key = [k for k, m in _models.CATALOG.items() if (dist / "models" / m["dir"] / m["check"]).exists()]
+print("점검할 모델:", from_key)
 for key in from_key:
     jf = out / f"selftest_{key}.json"
     jf.write_text(json.dumps({"mode": "selftest", "key": key}), encoding="utf-8")

@@ -1,0 +1,10 @@
+{
+  "model": "Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q4_K_M.gguf",
+  "prompt": "v11_gloss",
+  "sentences": 48,
+  "load_s": 168.9,
+  "sec_per_sentence": 3.37,
+  "vram_base_mb": 1715,
+  "vram_peak_mb": 11845,
+  "vram_model_mb": 10130
+}

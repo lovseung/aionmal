@@ -1,0 +1,10 @@
+{
+  "model": "huihui-ai_Huihui-gpt-oss-20b-BF16-abliterated-MXFP4_MOE.gguf",
+  "prompt": "v11_gloss",
+  "sentences": 48,
+  "load_s": 127.9,
+  "sec_per_sentence": 8.41,
+  "vram_base_mb": 1645,
+  "vram_peak_mb": 11856,
+  "vram_model_mb": 10211
+}

@@ -1,0 +1,10 @@
+{
+  "model": "Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf",
+  "prompt": "v11_gloss",
+  "sentences": 48,
+  "load_s": 156.5,
+  "sec_per_sentence": 1.06,
+  "vram_base_mb": 3191,
+  "vram_peak_mb": 11659,
+  "vram_model_mb": 8468
+}

@@ -2,6 +2,7 @@
 segment = {'start','end','text','lang','uncertain'}. 인식된 글자는 절대 고치지 않는다(검열·순화 금지).
 - QwenEngine: Silero VAD 로 말소리 구간을 나눠 Qwen3-ASR 로 인식 → (선택) Qwen3-ForcedAligner 로 글자/단어 시각 → 자막 줄로 나눔
   GPU 에는 한 번에 모델 하나만 올린다(ASR → 해제 → 정렬기). OOM 이면 배치를 줄이고, 그래도 안 되면 CPU.
+- CohereEngine: Cohere Transcribe 2.0(14개 언어, 들은 그대로 적는 기본 모드, 단어 시각 포함). transformers 5.27 별도 폴더 사용.
 - WhisperEngine: faster-whisper. 가벼운 대체 엔진. Whisper 는 욕을 별표로 적는 사례가 보고되어 별표가 나오면 uncertain 으로 표시만 한다.
 """
 from __future__ import annotations
@@ -127,6 +128,47 @@ def split_lines(text: str, items: list[tuple[str, float, float]] | None, start: 
         e = times[ks[-1]][1] if ks else end
         out.append({"start": round(s, 3), "end": round(max(e, s + 0.3), 3), "text": seg_text, "lang": lang, "uncertain": False})
     return out
+
+
+def snap_to_speech(segs: list[dict], wav: np.ndarray, look: float = 0.5, hop: float = 0.01) -> int:
+    """자막 시작을 음성 파형에서 소리가 실제로 시작되는 곳에 맞춘다(사용자 요청 2026-12-14: 싱크 어긋남).
+    10ms 단위 음량(dB)으로, 원래 시작 ±look 초 안에서 주변 잡음보다 10dB 넘게 커져 30ms 이상 이어지는 첫 지점을 찾는다.
+    끝은 소리가 끝난 곳 + 0.15초(다음 줄 시작은 넘지 않음). 글자는 건드리지 않고 시각만 바꾼다. 고친 줄 수를 돌려준다."""
+    n = int(hop * SR)
+    if len(wav) < n * 4 or not segs:
+        return 0
+    frames = wav[:len(wav) // n * n].reshape(-1, n)
+    db = 20 * np.log10(np.sqrt((frames ** 2).mean(axis=1)) + 1e-6)
+    moved = 0
+    for k, sg in enumerate(segs):
+        if not sg.get("text"):
+            continue
+        a, b = int(sg["start"] / hop), int(sg["end"] / hop)
+        lo, hi = max(0, a - int(look / hop)), min(len(db), a + int(look / hop))
+        if hi - lo < 5:
+            continue
+        floor = np.percentile(db[max(0, lo - 100):min(len(db), b + 1)], 10)   # 줄 앞 1초~줄 끝의 조용한 부분
+        loud = db > floor + 10
+        prev_end = int(segs[k - 1]["end"] / hop) if k else 0
+        start = None
+        for i in range(max(lo, prev_end), hi - 2):
+            if loud[i] and loud[i + 1] and loud[i + 2]:
+                start = i
+                break
+        if start is None:
+            continue
+        new_s = max(round(start * hop - 0.05, 3), 0.0)          # 첫 소리 50ms 앞(자음이 잘려 보이지 않게)
+        e_lo, e_hi = max(start + 1, b - int(look / hop)), min(len(db), b + int(look / hop))
+        tail = [i for i in range(e_lo, e_hi) if loud[i]]
+        new_e = round(tail[-1] * hop + 0.15, 3) if tail else sg["end"]
+        nxt = segs[k + 1]["start"] if k + 1 < len(segs) else None
+        if nxt is not None:
+            new_e = min(new_e, nxt)
+        new_e = max(new_e, new_s + 0.3)
+        if abs(new_s - sg["start"]) > 0.02 or abs(new_e - sg["end"]) > 0.02:
+            moved += 1
+        sg["start"], sg["end"] = new_s, new_e
+    return moved
 
 
 class QwenEngine:
@@ -280,4 +322,116 @@ class WhisperEngine:
         raise RuntimeError(f"Whisper 실행 실패: {last}")
 
 
-ENGINES = {"qwen": QwenEngine, "whisper": WhisperEngine}
+COHERE_LANGS = {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}   # 모델 카드 14개 언어
+COHERE_EXTRA = paths.ROOT / "runtime" / "extra" / "cohere"
+
+
+def use_cohere_libs() -> None:
+    """Cohere 는 transformers 5.27 이 필요하고 Qwen(qwen-asr)은 4.57 에서만 돈다 → 별도 폴더를 이 작업 프로세스에서만 앞에 넣는다.
+    transformers 를 import 하기 전에 불러야 한다. kernels 꾸러미는 오프라인에서 인터넷을 찾다 실패하므로 끈다."""
+    import os
+    import sys
+    os.environ["USE_HUB_KERNELS"] = "0"
+    for d in (COHERE_EXTRA / "_deps", COHERE_EXTRA):
+        if str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+
+
+def guess_lang(text: str) -> str:
+    """글자 종류로 언어 추정(Whisper 가 없을 때만). 한글→ko, 가나→ja, 한자만→zh, 그 밖→en."""
+    if re.search(r"[\uac00-\ud7a3]", text):
+        return "ko"
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh"
+    return "en"
+
+
+class CohereEngine:
+    name = "Cohere Transcribe 2.0"
+
+    def __init__(self, use_aligner: bool = True, device: str = "auto", batch: int = 8):
+        self.dir = paths.model_dir("cohere-transcribe-2.0")
+        self.device, self.batch = device, batch
+        self.used_device = ""
+
+    def _detect(self, wav, chunks) -> str:
+        """언어 자동 감지: Cohere 는 감지한 언어를 알려 주지 않으므로 Whisper 로 앞 30초 말소리만 보고 정한다."""
+        wdir = paths.model_dir("faster-whisper-large-v3-turbo")
+        if not (wdir / "model.bin").exists():
+            return ""
+        from faster_whisper import WhisperModel
+        clip = np.concatenate([wav[int(s * SR):int(e * SR)] for s, e in chunks])[:30 * SR]
+        m = None
+        try:
+            m = WhisperModel(str(wdir), device="cpu" if self.device == "cpu" else "auto", compute_type="int8")
+            lang, _p, _all = m.detect_language(clip)
+            return lang
+        finally:
+            del m
+            _free()
+
+    def transcribe(self, wav_path: str, lang: str | None = None, progress=None, cancelled=lambda: False):
+        use_cohere_libs()
+        import torch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+        wav = load_wav(wav_path)
+        chunks = vad_chunks(wav)
+        if not chunks:
+            return [], lang or ""
+        lang = lang or self._detect(wav, chunks)
+        if lang and lang not in COHERE_LANGS:
+            raise RuntimeError(f"Cohere Transcribe 2.0 은 이 언어({lang})를 지원하지 않습니다. 인식 모델을 Qwen3-ASR 로 바꿔 주세요.")
+        dev = "cpu" if self.device == "cpu" or not torch.cuda.is_available() else "cuda:0"
+        proc = AutoProcessor.from_pretrained(str(self.dir))
+        segs: list[dict] = []
+        while True:                                   # OOM → 배치 절반 → CPU (Qwen 과 같은 방식)
+            model = None
+            try:
+                dtype = torch.bfloat16 if dev != "cpu" else torch.float32
+                model = AutoModelForSpeechSeq2Seq.from_pretrained(str(self.dir), dtype=dtype, device_map=dev)
+                segs, found = [], []
+                for i in range(0, len(chunks), self.batch):
+                    if cancelled():
+                        return [], lang or ""
+                    part = chunks[i:i + self.batch]
+                    audio = [wav[int(s * SR):int(e * SR)] for s, e in part]
+                    inp = proc.apply_transcription_request(audio, language=lang or None).to(model.device, dtype=model.dtype)
+                    out = model.generate(**inp, return_alignment_logits=True)
+                    texts = proc.decode(out.sequences, skip_special_tokens=True, audio_chunk_index=inp.get("audio_chunk_index"))
+                    words = proc.align_word_timestamps(texts, out.alignment_logits, inp["attention_mask"], language=lang or None,
+                                                       audio_chunk_index=inp.get("audio_chunk_index"))
+                    for (s, e), t, w in zip(part, texts, words):
+                        code = lang or guess_lang(t)
+                        found.append(code)
+                        if not t.strip():
+                            # 말소리로 잡혔는데 글자가 안 나온 구간(신음·속삭임 등): 지어내지 않고 '불확실'로 남긴다
+                            segs.append({"start": s, "end": e, "text": "", "lang": code, "uncertain": True})
+                            continue
+                        items = [(c["text"], s + c["timestamp"][0], s + c["timestamp"][1]) for c in w.get("chunks", [])
+                                 if c.get("timestamp") and c["timestamp"][0] is not None]
+                        segs += split_lines(t.strip(), items or None, s, e, code)
+                    if progress:
+                        progress("asr", min(i + self.batch, len(chunks)), len(chunks))
+                self.used_device = dev
+                detected = lang or (max(set(found), key=found.count) if found else "")
+                return segs, detected
+            except Exception as e:  # noqa: BLE001
+                if not _is_oom(e):
+                    raise
+                del model
+                model = None
+                _free()
+                if self.batch > 1:
+                    self.batch //= 2
+                elif dev != "cpu":
+                    dev = "cpu"
+                else:
+                    raise
+            finally:
+                del model
+                _free()
+
+
+ENGINES = {"qwen": QwenEngine, "whisper": WhisperEngine, "cohere": CohereEngine}

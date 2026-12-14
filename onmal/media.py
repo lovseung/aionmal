@@ -25,6 +25,26 @@ def probe(path: str) -> dict:
     return {"duration": float(j.get("format", {}).get("duration") or 0), "audio": len(audio)}
 
 
+def info(path: str) -> list[str]:
+    """플레이어 정보 꼬리표용: [영상 코덱, 음성 코덱, 채널] 예) ['AVC1', 'AAC', '2.0']. 읽지 못하면 빈 목록."""
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_streams", path],
+                           capture_output=True, creationflags=NOWIN, timeout=10)
+        st = json.loads(r.stdout).get("streams", [])
+    except Exception:  # noqa: BLE001
+        return []
+    tags = []
+    v = next((s for s in st if s.get("codec_type") == "video" and s.get("disposition", {}).get("attached_pic") != 1), None)
+    a = next((s for s in st if s.get("codec_type") == "audio"), None)
+    if v:
+        tags.append((v.get("codec_tag_string") if v.get("codec_tag_string", "").isalnum() else v.get("codec_name", "")).upper())
+    if a:
+        tags.append(a.get("codec_name", "").upper())
+        ch = a.get("channels") or 0
+        tags.append({1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}.get(ch, f"{ch}ch"))
+    return [x for x in tags if x]
+
+
 def extract_wav(src: str, dst: Path, track: int = 0) -> Path:
     """음성 인식용 16kHz 모노 PCM wav 로 변환."""
     dst.parent.mkdir(parents=True, exist_ok=True)
