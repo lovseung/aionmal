@@ -17,7 +17,7 @@ from onmal import models, paths, subtitle  # noqa: E402
 media, offs, tgt, out = sys.argv[1], sys.argv[2], sys.argv[3], Path(sys.argv[4])
 asr = sys.argv[5] if len(sys.argv) > 5 else "qwen"
 out.mkdir(parents=True, exist_ok=True)
-tag = f"{Path(media).stem}_{asr}"
+tag = f"{Path(media).stem}_{asr}" + (f"_{sys.argv[6]}" if len(sys.argv) > 6 else "")
 job = {"mode": "all" if tgt != "-" else "asr", "input": media, "src": None, "tgt": None if tgt == "-" else tgt, "asr": asr,
        "aligner": True, "device": "auto", "mt_model": str(models.path("hy-mt3-7b")), "work": str(paths.CACHE / "work_test")}
 jf = paths.CACHE / f"job_{tag}.json"
@@ -81,6 +81,13 @@ if len(asr_s) >= 8:
 
 if offs != "-" and segs:
     ref = json.load(open(offs, encoding="utf-8"))
+    # 정답 시각은 클립 시작이 아니라 클립 안 실제 말 시작(VAD)으로 잡는다: FLEURS 녹음은 앞에 무음이 평균 1.8초 있음(1차 시험에서 확인)
+    import soundfile as sf
+    from silero_vad import get_speech_timestamps, load_silero_vad
+    vad, (wav, sr) = load_silero_vad(onnx=True), sf.read(Path(job["work"]) / "audio16k.wav", dtype="float32")
+    for r in ref:
+        ts = get_speech_timestamps(wav[int(r["start"] * sr):int(r["end"] * sr)], vad, sampling_rate=sr)
+        r["clip_start"], r["start"] = r["start"], r["start"] + (ts[0]["start"] / sr if ts else 0)
     # 각 정답 문장 시작 시각에 가장 가까운 자막 시작 시각과의 차이(문장 경계 기준 타임스탬프 오차)
     starts = sorted(s["start"] for s in segs if s.get("text"))
     import bisect
@@ -89,6 +96,8 @@ if offs != "-" and segs:
         i = bisect.bisect_left(starts, r["start"])
         cand = [abs(starts[j] - r["start"]) for j in (i - 1, i) if 0 <= j < len(starts)]
         errs.append(min(cand))
+    worst = sorted(zip(errs, ref), key=lambda x: -x[0])[:3]
+    summary["ts_worst"] = [{"err_ms": round(1000 * e), "at": r["start"], "ref": r["ref"][:40]} for e, r in worst]
     errs.sort()
     summary["ts_sentence_start_err_ms"] = {"median": round(1000 * errs[len(errs) // 2]), "p90": round(1000 * errs[int(len(errs) * 0.9)]),
                                            "within_300ms_pct": round(100 * sum(e <= 0.3 for e in errs) / len(errs), 1)}

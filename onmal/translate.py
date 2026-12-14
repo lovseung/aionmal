@@ -116,15 +116,69 @@ class LlamaServer:
         self.stop()
 
 
+ENDERS = tuple(".?!。？！…\"'」』)")
+NOSPACE = {"ja", "zh", "th"}          # 띄어쓰기 없이 이어 쓰는 언어
+
+
+def sentence_groups(segs: list[dict], max_lines: int = 4, max_gap: float = 1.5) -> list[list[int]]:
+    """자막 줄을 문장 단위로 묶는다(줄 하나씩 번역하면 문장 조각 번역·앞줄 번역 반복이 생김, 41분 시험에서 확인).
+    문장부호로 끝나거나, 다음 줄까지 max_gap 초 이상 비거나, max_lines 줄이 차면 묶음을 닫는다. 빈 줄은 혼자 둔다."""
+    groups, cur = [], []
+    for i, s in enumerate(segs):
+        t = (s.get("text") or "").strip()
+        if not t:
+            if cur:
+                groups.append(cur)
+                cur = []
+            groups.append([i])
+            continue
+        cur.append(i)
+        nxt = segs[i + 1] if i + 1 < len(segs) else None
+        if (t.endswith(ENDERS) or len(cur) >= max_lines or nxt is None
+                or nxt.get("start", 0) - s.get("end", 0) >= max_gap):
+            groups.append(cur)
+            cur = []
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def split_proportional(text: str, weights: list[int], nospace: bool) -> list[str]:
+    """번역문을 원문 줄 길이 비율대로 나눈다. 띄어쓰는 언어는 단어 경계, 아니면 글자 경계(문장부호 뒤 우선). 글자는 하나도 버리지 않는다."""
+    if len(weights) == 1:
+        return [text]
+    total = sum(weights) or len(weights)
+    cuts, acc = [], 0
+    for w in weights[:-1]:
+        acc += w or 1
+        target = round(len(text) * acc / total)
+        if nospace:
+            # 목표 지점 앞뒤 4글자 안에 문장부호가 있으면 그 뒤에서 자른다
+            near = [k + 1 for k in range(max(0, target - 4), min(len(text), target + 4)) if text[k] in "，、。,.!?！？…"]
+            pos = min(near, key=lambda k: abs(k - target)) if near else target
+        else:
+            spaces = [k for k, c in enumerate(text) if c == " "]
+            pos = min(spaces, key=lambda k: abs(k - target)) + 1 if spaces else target
+        cuts.append(max(pos, cuts[-1] if cuts else 0))
+    parts = [text[a:b].strip() for a, b in zip([0] + cuts, cuts + [len(text)])]
+    return parts
+
+
 def translate_segments(server: LlamaServer, segs: list[dict], target: str, context_lines: int = 3,
                        progress=None, cancelled=lambda: False) -> None:
-    """segs 각각에 'tr'(번역)과 'tr_flag'(의심 사유)를 채운다. 원문 'text' 는 건드리지 않는다."""
-    for i, s in enumerate(segs):
+    """segs 각각에 'tr'(번역)과 'tr_flag'(의심 사유)를 채운다. 원문 'text' 는 건드리지 않는다.
+    한 문장이 여러 줄로 나뉜 경우 문장 전체를 한 번 번역하고 줄 길이 비율로 나눠 담는다."""
+    groups = sentence_groups(segs)
+    for g in groups:
         if cancelled():
             return
-        ctx = [x["text"] for x in segs[max(0, i - context_lines):i] if x.get("text")]
-        src = s.get("text", "").strip()
-        s["tr"] = server.chat(build_prompt(src, target, ctx)) if src else ""
-        s["tr_flag"] = check(src, s["tr"]) if src else ""
+        lines = [(segs[i].get("text") or "").strip() for i in g]
+        lang = segs[g[0]].get("lang") or ""
+        src = ("" if lang in NOSPACE else " ").join(lines)
+        ctx = [x["text"] for x in segs[max(0, g[0] - context_lines):g[0]] if x.get("text")]
+        out = server.chat(build_prompt(src, target, ctx)) if src else ""
+        flag = check(src, out) if src else ""
+        for i, part in zip(g, split_proportional(out, [len(t) for t in lines], target in NOSPACE)):
+            segs[i]["tr"], segs[i]["tr_flag"] = part, flag
         if progress:
-            progress(i + 1, len(segs))
+            progress(g[-1] + 1, len(segs))
