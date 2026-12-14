@@ -55,7 +55,8 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
   - 태그: `v<버전>`
   - 릴리스 노트: 변경 사항, 추가·개선된 기능, 수정된 오류를 자세히 적습니다.
   - 실행 파일과 배포에 필요한 파일을 첨부합니다.
-  - 파일 하나가 2GB를 넘으면 안 됩니다. AI 모델 가중치는 첨부하지 않고 프로그램이 내려받게 합니다. 라이선스가 불명확하거나 배포 조건이 있는 모델도 첨부하지 않습니다.
+  - 파일 하나가 2GB를 넘으면 안 됩니다.
+  - **AI 모델 4개를 모든 배포에 포함합니다(사용자 결정 2026-12-14, B안).** 설치·복원 직후 인터넷 없이 동작해야 합니다. 2GB 넘는 것은 나눕니다(Setup 은 .bin 조각, Portable 은 zip + 큰 모델 파일 조각 + `restore_portable.ps1`). 라이선스가 불명확하거나 배포 조건이 있는 모델은 넣지 않습니다.
   - 업로드한 뒤 파일 이름과 크기가 로컬 파일과 같은지 확인합니다.
 - 올리지 않는 것: 가상환경, 모델, 캐시, 빌드 결과물, `.dashboard/`, 로그, 비밀 정보, 대용량 샘플 음성·영상
 
@@ -66,7 +67,7 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
   - 버전을 고정한 목록은 `requirements.txt`입니다.
   - `qwen-asr`는 `requirements-nodeps.txt`에 따로 두고 의존성 없이 설치합니다.
 - 빌드: `python installer/build.py portable|setup|release`
-  - 결과는 `dist\Portable\`, `dist\Setup\`, `dist\Release\v<버전>\`에 나옵니다. Release용 zip은 하나에 2GB 미만입니다.
+  - 결과는 `dist\Portable\`, `dist\Setup\`, `dist\Release\v<버전>\`에 나옵니다. Release 파일은 하나에 2GB 미만이고, `SHA256SUMS.txt`·`restore_manifest.json`·검사/복원 bat·`onmal_update.json` 이 함께 나옵니다. 빌드 전에 모든 모델을 원본 해시로 검사합니다.
 - 설치 프로그램 AppId GUID는 `244C8071-7E5B-463C-B350-AD8022F47A7B`입니다. 바꾸지 마세요. LipSync와 다른 값이어야 합니다.
 - 두 형태는 각각 따로 실행해 시험합니다. 시험하지 않은 형태는 완료로 보고하지 않습니다.
 - 캐시(`cache\`)와 모델(`models\`)은 작업 폴더 안에 둡니다. 두 폴더 모두 git에 올리지 않습니다.
@@ -96,4 +97,5 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 ## 6. 알려진 환경 (2026-12-14)
 - RTX 4070 Ti 12GB, 드라이버 621.01, RAM 31GB, Windows 11 Pro 26200, Python 3.12.10
 - FFmpeg 9.0.1, PySide6 6.12.1, transformers 5.24.1 설치됨. PyTorch는 없음.
-- 디스크 여유가 G: 약 19GB, C: 약 5GB입니다. 모델을 설치하기 전에 공간을 확보해야 합니다.
+- 디스크: 배포 빌드 전체(Portable 19.6GB + Setup 15.9GB + Release 32.4GB, 하드링크로 일부 겹침)에 여유 공간이 크게 필요합니다. 빌드 전에 `df` 로 확인합니다.
+- Release 만들기는 메모리를 많이 쓸 수 있어, 다른 무거운 프로그램을 닫고 실행합니다(2026-12-14 한 번 메모리 부족으로 중단됨).

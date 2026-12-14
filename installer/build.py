@@ -186,12 +186,15 @@ def pack_parts(src: Path, out: Path, top: str = "") -> dict:
         print(f"{z.name}: 파일 {len(group)}개, {z.stat().st_size / 2**30:.2f}GB")
     for j, f in enumerate(big, 1):
         names = []
+        size, k = f.stat().st_size, 0
         with open(f, "rb") as fp:
-            k = 0
-            while chunk := fp.read(PART_LIMIT):
+            while fp.tell() < size:          # 조각마다 8MB 씩 복사(1.9GB 를 한 번에 메모리에 올리지 않음)
                 k += 1
                 name = f"{top}_big{j}_{f.name}.part{k:03d}"
-                (out / name).write_bytes(chunk)
+                with open(out / name, "wb") as op:
+                    left = PART_LIMIT
+                    while left and (b := fp.read(min(8 << 20, left))):
+                        op.write(b); left -= len(b)
                 names.append(name)
         info["big_files"].append({"path": f.relative_to(src).as_posix(), "size": f.stat().st_size,
                                   "sha256": sha256(f), "parts": names})
