@@ -36,6 +36,10 @@ def run(job: dict) -> dict:
         t0 = time.time()
         segs, lang = eng.transcribe(str(wav), job.get("src"), progress=lambda s, d, n: emit(t="progress", stage=s, done=d, total=n))
         emit(t="log", msg=f"{eng.name} ({eng.used_device}) {time.time() - t0:.1f}초, 구간 {len(segs)}개, 언어 {lang or '?'}")
+        # 정렬기 끝 시각이 다음 줄 시작을 0.1초 안팎 넘는 경우가 있어(41분 시험 4건) 다음 줄 시작에 맞춘다
+        for a, b in zip(segs, segs[1:]):
+            if a["end"] > b["start"]:
+                a["end"] = max(a["start"], b["start"])
         result = {"segments": segs, "lang": lang}
         emit(t="partial", **result)
 

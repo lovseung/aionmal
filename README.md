@@ -1,7 +1,38 @@
 # Stacy Onmal AI (aionmal)
 
-AI 음성인식 자동번역 — 영상·음성 파일을 로컬 GPU로 인식하고 원하는 언어로 번역해 원문·번역 자막(SRT/VTT/TXT)을 만드는 Windows 10/11 프로그램.
+AI 음성인식 자동번역 프로그램입니다. 영상·음성 파일을 내 PC의 GPU로 인식하고 원하는 언어로 번역해, 원문·번역 자막(SRT/VTT/TXT)을 만듭니다. Windows 10/11용입니다.
 
-- 상태: **Ver 1.0 준비 — 사전 조사 단계** (아직 실행 프로그램 없음)
+- 버전: **Ver 1.0** (2026-12-14). 변경 내역은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.
+- 모든 처리는 내 PC에서만 이루어집니다. 인터넷은 첫 실행 때 AI 모델을 받을 때만 씁니다.
+- 욕설·비속어·성적 표현을 순화하거나 생략하지 않고 원문 그대로 인식·번역하는 것을 목표로 합니다. 한계는 아래에 적었습니다.
+
+## 사용법
+1. `StacyOnmalAI.exe`를 실행합니다.
+   - 처음 실행할 때 "모델 관리"에서 **기본 모델 모두 받기**를 누릅니다(약 11GB, 한 번만).
+2. 영상·음성 파일을 왼쪽 목록에 끌어다 놓습니다.
+3. 원본 언어(자동 감지 가능)와 번역할 언어를 고르고 **인식 + 번역**을 누릅니다.
+4. 가운데 표에서 원문과 번역을 확인하고, 필요하면 칸을 두 번 눌러 고칩니다. ⚠ 표시는 확인이 필요한 구간입니다.
+5. **저장**에서 원문·번역·2줄 자막을 SRT/VTT/TXT로 저장합니다.
+
+## 권장 사양
+- NVIDIA GPU(VRAM 8GB 이상 권장, 개발 PC는 RTX 4070 Ti 12GB)
+- RAM 16GB 이상
+- 디스크: 프로그램 약 7GB + 모델 약 11GB
+- GPU가 없거나 메모리가 부족하면 CPU로 처리합니다. 다만 매우 느립니다.
+
+## 모델과 라이선스
+| 역할 | 모델 | 라이선스 |
+|---|---|---|
+| 음성 인식(기본) | Qwen3-ASR-1.7B | Apache 2.0 |
+| 시각 정렬 | Qwen3-ForcedAligner-0.6B | Apache 2.0 |
+| 음성 인식(가벼운 대체) | faster-whisper large-v3-turbo | MIT |
+| 번역 | Hy-MT3-7B Q4_K_M (llama.cpp) | Apache 2.0 |
+
+시험 결과와 알려진 한계는 `작업기록/2026-12-14_v1.0_제작/README.md`에 있습니다.
+
+## 개발
+- 실행 환경 만들기: `python installer/setup_runtime.py`
+  - embeddable Python, 패키지, FFmpeg, llama.cpp를 준비합니다.
+- 실행: `runtime\python.exe -m onmal`
+- 배포 파일 만들기: `python installer/build.py portable|setup|release`
 - 작업 지침: [CLAUDE.md](CLAUDE.md)
-- 작업 기록: `작업기록/`

@@ -1,0 +1,33 @@
+{
+  "media": "longtest_ko.mp4",
+  "asr": "qwen",
+  "tgt": "en",
+  "exit": 0,
+  "total_s": 512.4,
+  "segments": 406,
+  "lang": "ko",
+  "stage_start_s": {
+    "extract": 0.3,
+    "asr": 12.7,
+    "mt_load": 231.7,
+    "mt": 319.9
+  },
+  "logs": [
+    "Qwen3-ASR-1.7B (cuda:0) 219.0초, 구간 406개, 언어 ko",
+    "번역 모델 로딩 88.2초",
+    "번역 117.6초, 의심 표시 0개"
+  ],
+  "vram_peak_mb": 11184,
+  "ram_peak_mb": 13864,
+  "uncertain": 0,
+  "tr_flag": 0,
+  "vram_after_exit_mb": 1831,
+  "asr_ram_first_q_mb": 1375,
+  "asr_ram_last_q_mb": 2970,
+  "ts_sentence_start_err_ms": {
+    "median": 1420,
+    "p90": 2600,
+    "within_300ms_pct": 22.6
+  },
+  "cer_whole_pct": 3.62
+}
