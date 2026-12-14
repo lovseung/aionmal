@@ -65,7 +65,7 @@ CATALOG: dict[str, dict] = {
                    "files": ["gemma-3-12b-it-abliterated.q4_k_m.gguf"], "size": "6.8GB",
                    "license": "Gemma 이용약관", "no_bundle": True,
                    "gen": {"temperature": 0.3, "top_p": 0.95, "top_k": 64, "repeat_penalty": 1.0},
-                   "note": "Gemma 이용약관 모델(배포 파일에는 넣지 않고 여기서 받아 씀). 약관에 성적 콘텐츠 제한 조항이 있으니 확인 후 사용"},
+                   "note": "Gemma 이용약관 모델(공개 배포 파일에는 넣지 않음, 개인용 전부 포함 판에만 들어감). 약관에 성적 콘텐츠 제한 조항이 있으니 확인 후 사용"},
     "cohere-asr": {"kind": "asr", "engine": "cohere", "name": "Cohere Transcribe 2.0", "short": "Cohere 2.0",
                    "role": "음성 인식(14개 언어, 들은 그대로)", "repo": "CohereLabs/cohere-transcribe-2.0",
                    "dir": "cohere-transcribe-2.0", "check": "model.safetensors", "size": "4.1GB", "license": "Apache 2.0",
@@ -82,7 +82,8 @@ DEFAULT_MT = "gemma4-12b"
 
 def bundle_keys() -> list[str]:
     if os.environ.get("ONMAL_BUNDLE") == "all":
-        return [k for k, m in CATALOG.items() if not m.get("no_bundle")]
+        # 개인용 전부 포함 판(작업 폴더 전용, GitHub 에 올리지 않음 — build.py 가 release 를 막음): 배포 제외 모델(Gemma 3)까지 넣는다
+        return list(CATALOG)
     return list(BUNDLE)
 
 
