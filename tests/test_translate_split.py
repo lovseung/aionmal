@@ -34,3 +34,16 @@ def test_split_nospace_prefers_punct():
 def test_split_single_and_short():
     assert split_proportional("Fuck.", [5], False) == ["Fuck."]
     assert "".join(split_proportional("Hi", [3, 3, 3], False)) == "Hi"
+
+
+def test_split_never_leaves_empty_line():
+    # 실제 Portable 시험 사례: 3줄 문장, 일본어 번역 끝 '。' 뒤에서 잘라 마지막 줄이 비던 문제
+    t = "キルチネル女史は2005年、ブエノスアイレス地方代表団の一員として上院議員選挙運動を始めたときと同じ場所であるアルゼンチーナ劇場で、大統領出馬の意向を明らかにした。"
+    parts = split_proportional(t, [40, 39, 4], nospace=True)
+    assert "".join(parts) == t and all(parts), parts
+    # 띄어 쓰는 언어: 단어 수가 줄 수 이상이면 빈 줄 없음, 적으면 단어를 쪼개지 않고 빈 줄 허용
+    parts = split_proportional("She announced her candidacy there.", [40, 39, 4], nospace=False)
+    assert " ".join(parts) == "She announced her candidacy there." and all(parts), parts
+    parts = split_proportional("Announced it.", [40, 39, 4], nospace=False)
+    assert " ".join(p for p in parts if p) == "Announced it." and all(" " not in p or p.count(" ") >= 0 for p in parts)
+    assert all(w in ("Announced", "it.") for p in parts for w in p.split()), parts

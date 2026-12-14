@@ -1,7 +1,10 @@
 """배포 빌드: python installer/build.py [portable|setup|release|all]
-1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/StacyOnmalAI_v<버전>_Portable  3) dist/Setup 설치 프로그램
-4) release: GitHub 릴리스용 압축(dist/Release/v<버전>). 릴리스 파일 한 개 2GB 제한 → Portable을 각각 따로 풀리는 zip 여러 개로 나눔.
+1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/StacyOnmalAI_v<버전>_Portable(AI 모델 4개 포함)
+3) dist/Setup 설치 프로그램(2GB 이하 조각)  4) release: GitHub 릴리스용 파일(dist/Release/v<버전>)
+   - Portable: 따로 풀리는 zip 여러 개(각 1.9GB 이하) + 2GB 넘는 모델 파일은 1.9GB 조각 + 복원 스크립트
+   - 모든 파일의 SHA256SUMS.txt, 업데이트 정보 onmal_update.json
 버전은 onmal/version.py 에서만 읽는다. 이미 같은 버전 폴더가 있으면 덮어쓰지 않고 중단한다.
+모델은 빌드 전에 원본 해시로 전부 검사하고, 손상이 있으면 빌드를 멈춘다.
 """
 import os
 import shutil
@@ -17,9 +20,10 @@ from onmal.version import APP_ID, APP_NAME, VERSION  # noqa: E402
 CSC = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 ISCC = r"C:\Program Files\Inno Setup 7\ISCC.exe"
 PORTABLE = ROOT / "dist" / "Portable" / f"{APP_ID}_v{VERSION}_Portable"
-# 배포에 넣는 항목(개발용 파일 제외). AI 모델(약 12.6GB)은 넣지 않는다: 첫 실행 때 프로그램이 받아 models/ 에 저장
-# (CLAUDE.md 3항·전문가2 권고, 디스크·GitHub 2GB 제한). runtime/bin 은 통째로 복사.
+# 배포에 넣는 항목(개발용 파일 제외). runtime/bin 은 통째로 복사, AI 모델 4개는 copy_models 가 넣는다
+# (사용자 결정 2026-12-14: 모든 배포 패키지에 모델 포함, 설치 직후 인터넷 없이 동작).
 INCLUDE_DIRS = ["onmal", "runtime", "bin"]
+MODEL_SKIP = {"_backup", "_staging"}      # 프로그램 안 업데이트가 만드는 보관·임시 폴더는 배포에 넣지 않는다
 INCLUDE_FILES = ["README.md", "CHANGELOG.md"]
 
 
@@ -52,10 +56,42 @@ def build_portable() -> None:
             sys.exit(f"복사 실패: {d}")
     for f in INCLUDE_FILES:
         shutil.copy(ROOT / f, PORTABLE / f)
-    for d in ("logs", "output", "config", "cache", "models"):
+    for d in ("logs", "output", "config", "cache"):
         (PORTABLE / d).mkdir(exist_ok=True)
+    copy_models(PORTABLE / "models")
     build_exe(PORTABLE)
     print("Portable 완료:", PORTABLE)
+
+
+def check_models() -> None:
+    """빌드 전에 모든 모델을 원본 해시로 검사(손상된 모델을 배포하지 않기 위해)."""
+    from onmal import models, update
+    for key, m in models.CATALOG.items():
+        bad = update.verify(key, full=True)
+        if bad:
+            sys.exit(f"모델 검사 실패 — 빌드를 멈춥니다: {m['name']}: {bad[:3]}")
+        print(f"모델 검사 통과: {m['name']}")
+
+
+def copy_models(dest: Path) -> None:
+    """models/ 의 AI 모델 4개를 배포 폴더로. 같은 드라이브면 하드링크(공간 거의 안 씀), 아니면 복사."""
+    from onmal import models
+    check_models()
+    for m in models.CATALOG.values():
+        src = ROOT / "models" / m["dir"]
+        for f in sorted(p for p in src.rglob("*") if p.is_file()):
+            rel = f.relative_to(src)
+            if set(rel.parts) & MODEL_SKIP:
+                continue
+            out = dest / m["dir"] / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(f, out)
+            except OSError:
+                shutil.copy2(f, out)
+    n = sum(1 for p in dest.rglob("*") if p.is_file())
+    size = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
+    print(f"모델 {len(models.CATALOG)}개 넣음: 파일 {n}개, {size / 2**30:.2f}GB")
 
 
 def build_setup() -> None:
@@ -67,42 +103,101 @@ def build_setup() -> None:
     print("Setup 완료:", ROOT / "dist" / "Setup")
 
 
-RUNTIME_DATA = {"models", "cache", "logs", "config", "output"}
-PART_LIMIT = 1_900_000_000      # zip 한 개에 넣을 원본 크기 상한(압축 후는 이보다 작다 → 2GB 제한 안전)
+RUNTIME_DATA = {"cache", "logs", "config", "output"}      # 실행 중 생기는 폴더: 배포에 넣지 않음
+PART_LIMIT = 1_900_000_000      # zip 한 개·조각 한 개의 원본 크기 상한(GitHub 파일당 2GB 제한 안전)
+
+
+def sha256(f: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(f, "rb") as fp:
+        while b := fp.read(8 << 20):
+            h.update(b)
+    return h.hexdigest()
 
 
 def build_release() -> None:
-    """Portable을 '같은 폴더에 모두 풀면 완성되는' 독립 zip 여러 개로 만든다(분할 압축과 달리 각 zip이 단독으로 열린다)."""
+    """GitHub 릴리스 파일: Portable zip·조각, Setup(.exe + .bin 조각), 복원·검사 스크립트, SHA256SUMS.txt, onmal_update.json."""
+    import json
     if not PORTABLE.exists():
         sys.exit("먼저 portable 을 빌드하세요.")
-    pack_parts(PORTABLE, ROOT / "dist" / "Release" / f"v{VERSION}")
-    for f in (ROOT / "dist" / "Setup").glob(f"{APP_ID}_Setup_v{VERSION}*"):
-        print("Setup 그대로 사용:", f.name, f"{f.stat().st_size / 2**30:.2f}GB")
+    out = ROOT / "dist" / "Release" / f"v{VERSION}"
+    info = pack_parts(PORTABLE, out)
+    setup = sorted((ROOT / "dist" / "Setup").glob(f"{APP_ID}_Setup_v{VERSION}*"))
+    if not setup:
+        sys.exit("먼저 setup 을 빌드하세요.")
+    for f in setup:                         # Setup 파일은 하드링크(같은 드라이브, 공간 절약)
+        try:
+            os.link(f, out / f.name)
+        except OSError:
+            shutil.copy2(f, out / f.name)
+    info["setup_files"] = [f.name for f in setup if f.suffix == ".exe"] + [f.name for f in setup if f.suffix != ".exe"]
+    (out / "restore_manifest.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+    # PowerShell 5.1 은 BOM 없는 UTF-8 의 한글을 깨뜨리므로 BOM 을 붙여 둔다
+    ps1 = (ROOT / "installer" / "restore_portable.ps1").read_text(encoding="utf-8")
+    (out / "restore_portable.ps1").write_text(ps1, encoding="utf-8-sig")
+    run = '@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0restore_portable.ps1" {}\r\n'
+    (out / "1_check_download.bat").write_bytes(run.format("-CheckOnly").encode("ascii"))
+    (out / "2_restore_portable.bat").write_bytes(run.format("").encode("ascii"))
+    (out / "onmal_update.json").write_text(json.dumps({
+        "app": {"version": VERSION, "date": __import__("onmal.version", fromlist=["x"]).RELEASE_DATE,
+                "notes": ["첫 버전"], "page": f"https://github.com/lovseung/aionmal/releases/tag/v{VERSION}"}},
+        ensure_ascii=False, indent=1), encoding="utf-8")
+    sums = [f"{sha256(f)} *{f.name}" for f in sorted(out.iterdir()) if f.is_file() and f.name != "SHA256SUMS.txt"]
+    (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+    big = [f for f in out.iterdir() if f.stat().st_size >= 2 * 1024**3]
+    if big:
+        sys.exit(f"2GB 넘는 릴리스 파일이 있습니다: {[f.name for f in big]}")
+    total = sum(f.stat().st_size for f in out.iterdir())
+    print(f"릴리스 파일 {len(list(out.iterdir()))}개, 합계 {total / 2**30:.2f}GB, 가장 큰 파일 "
+          f"{max(f.stat().st_size for f in out.iterdir()) / 2**30:.2f}GB → {out}")
 
 
-def pack_parts(src: Path, out: Path, top: str = "") -> None:
-    """src 폴더를 독립 zip 여러 개로(각 2GB 미만). 이전 버전 보관본에도 쓴다: python installer/build.py pack <폴더> <출력폴더> [압축 안 최상위 이름]"""
+def pack_parts(src: Path, out: Path, top: str = "") -> dict:
+    """src 폴더를 독립 zip 여러 개(각 1.9GB 이하)로. 1.9GB 넘는 파일은 zip 에 넣지 않고 조각(.partNNN)으로 나눈다.
+    돌려주는 dict 는 복원 스크립트가 쓰는 restore_manifest.json 내용이다.
+    이전 버전 보관본에도 쓴다: python installer/build.py pack <폴더> <출력폴더> [압축 안 최상위 이름]"""
     import zipfile
     if out.exists():
         sys.exit(f"이미 있음(덮어쓰지 않음): {out}")
     out.mkdir(parents=True)
-    # 실행 시험 중 생긴 모델·캐시·로그·설정은 배포에 넣지 않는다(빈 폴더 자리는 프로그램이 만든다)
-    files = sorted(p for p in src.rglob("*") if p.is_file() and p.relative_to(src).parts[0] not in RUNTIME_DATA)
+    top = top or src.name
+    # 실행 시험 중 생긴 캐시·로그·설정과 모델 업데이트 보관·임시 폴더는 배포에 넣지 않는다
+    files = sorted(p for p in src.rglob("*") if p.is_file() and p.relative_to(src).parts[0] not in RUNTIME_DATA
+                   and not set(p.relative_to(src).parts) & MODEL_SKIP and "__pycache__" not in p.parts)
+    big = [f for f in files if f.stat().st_size > PART_LIMIT]
+    small = [f for f in files if f not in big]
     parts, cur, size = [], [], 0
-    for f in files:
+    for f in small:
         n = f.stat().st_size
         if cur and size + n > PART_LIMIT:
             parts.append(cur); cur, size = [], 0
         cur.append(f); size += n
     parts.append(cur)
-    top = top or src.name
+    info = {"top": top, "zips": [], "big_files": []}
     for i, group in enumerate(parts, 1):
         z = out / f"{top}_part{i}of{len(parts)}.zip"
+        # 이미 압축된 모델 파일은 저장만(시간 절약), 나머지는 압축
         with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zf:
             for f in group:
-                zf.write(f, f"{top}/{f.relative_to(src).as_posix()}")
+                ct = zipfile.ZIP_STORED if f.suffix in (".safetensors", ".gguf", ".bin") else zipfile.ZIP_DEFLATED
+                zf.write(f, f"{top}/{f.relative_to(src).as_posix()}", compress_type=ct)
+        info["zips"].append(z.name)
         print(f"{z.name}: 파일 {len(group)}개, {z.stat().st_size / 2**30:.2f}GB")
+    for j, f in enumerate(big, 1):
+        names = []
+        with open(f, "rb") as fp:
+            k = 0
+            while chunk := fp.read(PART_LIMIT):
+                k += 1
+                name = f"{top}_big{j}_{f.name}.part{k:03d}"
+                (out / name).write_bytes(chunk)
+                names.append(name)
+        info["big_files"].append({"path": f.relative_to(src).as_posix(), "size": f.stat().st_size,
+                                  "sha256": sha256(f), "parts": names})
+        print(f"큰 파일 {f.name}: 조각 {len(names)}개")
     print("릴리스 압축 완료:", out)
+    return info
 
 
 if __name__ == "__main__":
