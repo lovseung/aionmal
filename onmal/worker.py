@@ -3,7 +3,8 @@ GUI 와 다른 프로세스에서 모델을 돌린다(모델이 죽어도 GUI �
 stdout 에 한 줄짜리 JSON 으로 알린다: {"t":"stage"|"progress"|"log"|"result"|"error", ...}
 job = {"mode":"asr"|"mt"|"all", "input": 미디어 경로, "segments": [..](mt 일 때), "src": "ko"|null(자동),
        "tgt": "en"|null, "asr": "qwen"|"whisper", "aligner": true, "device": "auto"|"cpu",
-       "mt_model": gguf 경로, "work": 작업 폴더}"""
+       "mt_model": gguf 경로, "mt_key": 모델 키, "mt_opts": 번역 지시문·용어집(translate.DEFAULT_OPTS), "work": 작업 폴더}
+일시정지: job["pause_file"] 이 있는 동안 다음 작업 단위 앞에서 기다린다. 정지: job["stop_file"] 을 만들면 멈춘다. 번역 중이면 지금까지 번역한 줄을 결과로 돌려주고, 인식 중이면 기존 결과를 건드리지 않는다."""
 from __future__ import annotations
 
 import json
@@ -18,8 +19,26 @@ def emit(**kw) -> None:
     sys.stdout.flush()
 
 
+class Stopped(Exception):
+    """사용자가 '정지'를 눌렀다(오류 아님)."""
+
+
 def run(job: dict) -> dict:
-    from . import paths
+    from . import models, paths
+    stop_file = Path(job["stop_file"]) if job.get("stop_file") else None
+    pause_file = Path(job["pause_file"]) if job.get("pause_file") else None
+
+    def stopped() -> bool:
+        """작업 단위(문장·묶음) 사이마다 불린다. 일시정지 파일이 있는 동안 여기서 기다린다(통신 중간에 멈추지 않아 안전)."""
+        announced = False
+        while pause_file and pause_file.exists() and not (stop_file and stop_file.exists()):
+            if not announced:
+                emit(t="paused")
+                announced = True
+            time.sleep(0.3)
+        if announced:
+            emit(t="resumed")
+        return bool(stop_file and stop_file.exists())
     mode = job.get("mode", "all")
     result: dict = {"segments": job.get("segments") or [], "lang": job.get("src") or ""}
     work = Path(job.get("work") or paths.CACHE / "work")
@@ -37,43 +56,59 @@ def run(job: dict) -> dict:
         eng = asr.ENGINES[job.get("asr", "qwen")](**({"use_aligner": job.get("aligner", True)} if job.get("asr", "qwen") == "qwen" else {}),
                                                    device=job.get("device", "auto"))
         t0 = time.time()
-        segs, lang = eng.transcribe(str(wav), job.get("src"), progress=lambda s, d, n: emit(t="progress", stage=s, done=d, total=n))
+        segs, lang = eng.transcribe(str(wav), job.get("src"), progress=lambda s, d, n: emit(t="progress", stage=s, done=d, total=n),
+                                    cancelled=stopped)
+        if stopped():
+            raise Stopped
         emit(t="log", msg=f"{eng.name} ({eng.used_device}) {time.time() - t0:.1f}초, 구간 {len(segs)}개, 언어 {lang or '?'}")
         # 정렬기 끝 시각이 다음 줄 시작을 0.1초 안팎 넘는 경우가 있어(41분 시험 4건) 다음 줄 시작에 맞춘다
         for a, b in zip(segs, segs[1:]):
             if a["end"] > b["start"]:
                 a["end"] = max(a["start"], b["start"])
+        if job.get("snap", True):
+            moved = asr.snap_to_speech(segs, asr.load_wav(str(wav)))
+            emit(t="log", msg=f"자막 시작을 음성 파형에 맞춤: {moved}줄 조정")
         result = {"segments": segs, "lang": lang}
         emit(t="partial", **result)
 
     if mode in ("mt", "all") and job.get("tgt"):
-        from .translate import LlamaServer, translate_segments
+        from .translate import SYSTEM_LLM, LlamaServer, translate_segments
         emit(t="stage", stage="mt_load")
         t0 = time.time()
-        with LlamaServer(Path(job["mt_model"]), gpu_layers=0 if job.get("device") == "cpu" else 99) as srv:
+        m = models.CATALOG.get(job.get("mt_key") or "", {})
+        # 30B 는 그래픽 메모리(12GB)보다 커서 --fit on 으로 일부를 CPU 에 둔다
+        layers = 0 if job.get("device") == "cpu" else (None if m.get("fit") else 99)
+        with LlamaServer(Path(job["mt_model"]), gpu_layers=layers, gen=m.get("gen"),
+                         system=SYSTEM_LLM if m.get("engine") == "llm" else "") as srv:
             emit(t="log", msg=f"번역 모델 로딩 {time.time() - t0:.1f}초")
             emit(t="stage", stage="mt")
             t0 = time.time()
             translate_segments(srv, result["segments"], job["tgt"],
-                               progress=lambda d, n: emit(t="progress", stage="mt", done=d, total=n))
+                               progress=lambda d, n: emit(t="progress", stage="mt", done=d, total=n),
+                               cancelled=stopped, opts=job.get("mt_opts"))
+        done = sum(1 for s in result["segments"] if s.get("tr"))
         flagged = sum(1 for s in result["segments"] if s.get("tr_flag"))
-        emit(t="log", msg=f"번역 {time.time() - t0:.1f}초, 의심 표시 {flagged}개")
+        emit(t="log", msg=f"번역 {time.time() - t0:.1f}초, 의심 표시 {flagged}개"
+             + (f" · 정지: {done}/{len(result['segments'])}줄까지 번역함" if stopped() else ""))
     return result
 
 
 def selftest(key: str) -> dict:
     """모델을 실제로 불러와 짧은 시험 음성(안녕하세요. 음성 인식 시험입니다.)을 처리해 본다. 업데이트 뒤 검증·오프라인 시험용."""
     from . import asr, models, paths
-    from .translate import LlamaServer, build_prompt
+    from .translate import SYSTEM_LLM, LlamaServer, build_prompt
     wav = str(paths.ROOT / "onmal" / "assets" / "selftest_ko.wav")
     t0 = time.time()
-    kind = models.CATALOG[key]["kind"]
+    m = models.CATALOG[key]
+    kind = m["kind"]
     if kind == "mt":
-        with LlamaServer(models.path(key)) as srv:
+        with LlamaServer(models.path(key), gpu_layers=None if m.get("fit") else 99, gen=m.get("gen"),
+                         system=SYSTEM_LLM if m.get("engine") == "llm" else "") as srv:
             out = srv.chat(build_prompt("안녕하세요. 음성 인식 시험입니다.", "en", []))
         detail = out
     else:
-        eng = asr.WhisperEngine() if key == "whisper-turbo" else asr.QwenEngine(use_aligner=(key == "qwen-aligner"))
+        eng = (asr.WhisperEngine() if key == "whisper-turbo" else asr.CohereEngine() if key == "cohere-asr"
+               else asr.QwenEngine(use_aligner=(key == "qwen-aligner")))
         segs, lang = eng.transcribe(wav, None)
         out = " ".join(s.get("text", "") for s in segs)
         detail = f"[{lang}] {out} / 구간 {len(segs)}개 {[(s['start'], s['end']) for s in segs]}"
@@ -110,6 +145,9 @@ def main() -> int:
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     try:
         emit(t="result", **run(job))
+        return 0
+    except Stopped:
+        emit(t="stopped")
         return 0
     except Exception as e:  # noqa: BLE001
         emit(t="error", msg=korean_error(e), trace=traceback.format_exc()[-2000:])

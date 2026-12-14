@@ -1,0 +1,5 @@
+huggingface-hub==2.7.0
+tokenizers==0.23.3
+safetensors==0.8.0
+regex==2026.12.10
+typer==0.29.3

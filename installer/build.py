@@ -1,5 +1,5 @@
 """배포 빌드: python installer/build.py [portable|setup|release|all]
-1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/StacyOnmalAI_v<버전>_Portable(AI 모델 4개 포함)
+1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/StacyOnmalAI_v<버전>_Portable(기본 AI 모델 포함, 모두 실제 복사)
 3) dist/Setup 설치 프로그램(2GB 이하 조각)  4) release: GitHub 릴리스용 파일(dist/Release/v<버전>)
    - Portable: 따로 풀리는 zip 여러 개(각 1.9GB 이하) + 2GB 넘는 모델 파일은 1.9GB 조각 + 복원 스크립트
    - 모든 파일의 SHA256SUMS.txt, 업데이트 정보 onmal_update.json
@@ -19,8 +19,10 @@ from onmal.version import APP_ID, APP_NAME, VERSION  # noqa: E402
 
 CSC = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 ISCC = r"C:\Program Files\Inno Setup 7\ISCC.exe"
-PORTABLE = ROOT / "dist" / "Portable" / f"{APP_ID}_v{VERSION}_Portable"
-# 배포에 넣는 항목(개발용 파일 제외). runtime/bin 은 통째로 복사, AI 모델 4개는 copy_models 가 넣는다
+# ONMAL_BUNDLE=all: 배포 가능한 모델을 모두 넣은 Portable(작업 폴더 보관용, 약 93GB). GitHub 에는 기본 묶음만 올린다.
+FULL = os.environ.get("ONMAL_BUNDLE") == "all"
+PORTABLE = ROOT / "dist" / "Portable" / f"{APP_ID}_v{VERSION}_Portable{'_Full' if FULL else ''}"
+# 배포에 넣는 항목(개발용 파일 제외). runtime/bin 은 통째로 복사, AI 모델은 models.bundle_keys() 만 copy_models 가 넣는다
 # (사용자 결정 2026-12-14: 모든 배포 패키지에 모델 포함, 설치 직후 인터넷 없이 동작).
 INCLUDE_DIRS = ["onmal", "runtime", "bin"]
 MODEL_SKIP = {"_backup", "_staging"}      # 프로그램 안 업데이트가 만드는 보관·임시 폴더는 배포에 넣지 않는다
@@ -49,11 +51,8 @@ def build_portable() -> None:
     if PORTABLE.exists():
         sys.exit(f"이미 있음(덮어쓰지 않음): {PORTABLE}\n버전을 올리거나 기존 폴더를 날짜·시각을 붙여 보관한 뒤 다시 실행하세요.")
     PORTABLE.mkdir(parents=True)
-    for d in INCLUDE_DIRS:       # robocopy: 종료 코드 8 미만이 성공
-        r = subprocess.run(["robocopy", str(ROOT / d), str(PORTABLE / d), "/E", "/XD", "__pycache__",
-                            "/NFL", "/NDL", "/NJH", "/NJS", "/NP"], capture_output=True)
-        if r.returncode >= 8:
-            sys.exit(f"복사 실패: {d}")
+    for d in INCLUDE_DIRS:
+        copy_tree(ROOT / d, PORTABLE / d)
     for f in INCLUDE_FILES:
         shutil.copy(ROOT / f, PORTABLE / f)
     for d in ("logs", "output", "config", "cache"):
@@ -63,10 +62,22 @@ def build_portable() -> None:
     print("Portable 완료:", PORTABLE)
 
 
+def copy_tree(src: Path, dst: Path) -> None:
+    """폴더를 실제 파일로 복사한다(__pycache__ 제외). 하드링크는 쓰지 않는다:
+    배포 폴더는 작업 폴더와 파일을 공유하지 않고 혼자 실행되어야 한다(사용자 결정 2026-12-15)."""
+    for f in src.rglob("*"):
+        if not f.is_file() or "__pycache__" in f.parts:
+            continue
+        out = dst / f.relative_to(src)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out)
+
+
 def check_models() -> None:
     """빌드 전에 모든 모델을 원본 해시로 검사(손상된 모델을 배포하지 않기 위해)."""
     from onmal import models, update
-    for key, m in models.CATALOG.items():
+    for key in models.bundle_keys():
+        m = models.CATALOG[key]
         bad = update.verify(key, full=True)
         if bad:
             sys.exit(f"모델 검사 실패 — 빌드를 멈춥니다: {m['name']}: {bad[:3]}")
@@ -74,10 +85,10 @@ def check_models() -> None:
 
 
 def copy_models(dest: Path) -> None:
-    """models/ 의 AI 모델 4개를 배포 폴더로. 같은 드라이브면 하드링크(공간 거의 안 씀), 아니면 복사."""
+    """models/ 의 배포 모델(models.bundle_keys())을 배포 폴더로 실제 복사(하드링크 안 씀)."""
     from onmal import models
     check_models()
-    for m in models.CATALOG.values():
+    for m in (models.CATALOG[k] for k in models.bundle_keys()):
         src = ROOT / "models" / m["dir"]
         for f in sorted(p for p in src.rglob("*") if p.is_file()):
             rel = f.relative_to(src)
@@ -85,16 +96,15 @@ def copy_models(dest: Path) -> None:
                 continue
             out = dest / m["dir"] / rel
             out.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                os.link(f, out)
-            except OSError:
-                shutil.copy2(f, out)
+            shutil.copy2(f, out)
     n = sum(1 for p in dest.rglob("*") if p.is_file())
     size = sum(p.stat().st_size for p in dest.rglob("*") if p.is_file())
-    print(f"모델 {len(models.CATALOG)}개 넣음: 파일 {n}개, {size / 2**30:.2f}GB")
+    print(f"모델 {len(models.bundle_keys())}개 넣음: 파일 {n}개, {size / 2**30:.2f}GB")
 
 
 def build_setup() -> None:
+    if FULL:
+        sys.exit("전부 포함 묶음(ONMAL_BUNDLE=all)은 Portable 만 만듭니다(설치 프로그램·GitHub 는 기본 묶음).")
     if not PORTABLE.exists():
         sys.exit("먼저 portable 을 빌드하세요.")
     (ROOT / "dist" / "Setup").mkdir(parents=True, exist_ok=True)
@@ -119,6 +129,8 @@ def sha256(f: Path) -> str:
 def build_release() -> None:
     """GitHub 릴리스 파일: Portable zip·조각, Setup(.exe + .bin 조각), 복원·검사 스크립트, SHA256SUMS.txt, onmal_update.json."""
     import json
+    if FULL:
+        sys.exit("전부 포함 묶음은 GitHub 에 올리지 않습니다(기본 묶음으로 release 를 만드세요).")
     if not PORTABLE.exists():
         sys.exit("먼저 portable 을 빌드하세요.")
     out = ROOT / "dist" / "Release" / f"v{VERSION}"
@@ -126,11 +138,7 @@ def build_release() -> None:
     setup = sorted((ROOT / "dist" / "Setup").glob(f"{APP_ID}_Setup_v{VERSION}*"))
     if not setup:
         sys.exit("먼저 setup 을 빌드하세요.")
-    for f in setup:                         # Setup 파일은 하드링크(같은 드라이브, 공간 절약)
-        try:
-            os.link(f, out / f.name)
-        except OSError:
-            shutil.copy2(f, out / f.name)
+    # Setup 파일은 Release 폴더로 복사하지 않고 dist/Setup 에서 바로 올린다(같은 20GB 를 두 번 쓰지 않기 위해, 하드링크도 안 씀)
     info["setup_files"] = [f.name for f in setup if f.suffix == ".exe"] + [f.name for f in setup if f.suffix != ".exe"]
     (out / "restore_manifest.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     # PowerShell 5.1 은 BOM 없는 UTF-8 의 한글을 깨뜨리므로 BOM 을 붙여 둔다
@@ -141,16 +149,24 @@ def build_release() -> None:
     (out / "2_restore_portable.bat").write_bytes(run.format("").encode("ascii"))
     (out / "onmal_update.json").write_text(json.dumps({
         "app": {"version": VERSION, "date": __import__("onmal.version", fromlist=["x"]).RELEASE_DATE,
-                "notes": ["첫 버전"], "page": f"https://github.com/lovseung/aionmal/releases/tag/v{VERSION}"}},
+                "notes": notes(), "page": f"https://github.com/lovseung/aionmal/releases/tag/v{VERSION}"}},
         ensure_ascii=False, indent=1), encoding="utf-8")
-    sums = [f"{sha256(f)} *{f.name}" for f in sorted(out.iterdir()) if f.is_file() and f.name != "SHA256SUMS.txt"]
+    files = sorted([f for f in out.iterdir() if f.is_file() and f.name != "SHA256SUMS.txt"] + setup, key=lambda f: f.name)
+    sums = [f"{sha256(f)} *{f.name}" for f in files]
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
-    big = [f for f in out.iterdir() if f.stat().st_size >= 2 * 1024**3]
+    files = list(out.iterdir()) + setup
+    big = [f for f in files if f.stat().st_size >= 2 * 1024**3]
     if big:
         sys.exit(f"2GB 넘는 릴리스 파일이 있습니다: {[f.name for f in big]}")
-    total = sum(f.stat().st_size for f in out.iterdir())
-    print(f"릴리스 파일 {len(list(out.iterdir()))}개, 합계 {total / 2**30:.2f}GB, 가장 큰 파일 "
-          f"{max(f.stat().st_size for f in out.iterdir()) / 2**30:.2f}GB → {out}")
+    total = sum(f.stat().st_size for f in files)
+    print(f"릴리스 파일 {len(files)}개(Setup {len(setup)}개는 dist/Setup 에서 올림), 합계 {total / 2**30:.2f}GB, 가장 큰 파일 "
+          f"{max(f.stat().st_size for f in files) / 2**30:.2f}GB → {out}")
+
+
+def notes() -> list[str]:
+    """CHANGELOG.md 에서 이번 버전의 '- ' 항목 첫 줄들을 업데이트 안내용으로 뽑는다."""
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split(f"## Ver {VERSION}", 1)[-1].split("\n## Ver ", 1)[0]
+    return [ln[2:].replace("**", "").rstrip(":")[:120] for ln in text.splitlines() if ln.startswith("- ")][:12]
 
 
 def pack_parts(src: Path, out: Path, top: str = "") -> dict:

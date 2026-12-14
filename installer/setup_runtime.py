@@ -77,5 +77,12 @@ if __name__ == "__main__":
     if nodeps.exists():
         subprocess.run([str(RT / "python.exe"), "-m", "pip", "install", "--no-deps", "--no-warn-script-location", "-r", str(nodeps)],
                        check=True, env=pip_env())
+    # Cohere Transcribe 2.0: transformers 5.27 을 별도 폴더에(Qwen 은 4.57.6 이 필요해 같은 곳에 둘 수 없음)
+    extra = RT / "extra" / "cohere"
+    py = [str(RT / "python.exe"), "-m", "pip", "install", "--no-deps", "--no-warn-script-location", "--upgrade"]
+    subprocess.run(py + ["--target", str(extra), "-r", str(ROOT / "requirements-cohere.txt")], check=True, env=pip_env())
+    subprocess.run(py + ["--target", str(extra / "_deps"), "-r", str(ROOT / "requirements-cohere-deps.txt")], check=True, env=pip_env())
+    subprocess.run(py + ["--target", str(extra / "_deps"), "torchaudio==2.11.0+cu128", "--index-url",
+                         "https://download.pytorch.org/whl/cu128"], check=True, env=pip_env())
     print("runtime 준비 완료:", RT)
     sys.exit(0)

@@ -26,3 +26,13 @@ def test_uncertain_mark_only_when_asked():
 def test_vtt_header_and_dot():
     v = subtitle.to_vtt(SEGS)
     assert v.startswith("WEBVTT") and "01:01:01.250 --> 01:01:02.000" in v
+
+
+def test_merge_dialog_pairs_short_lines():
+    from onmal.subtitle import merge_dialog, to_srt
+    segs = [{"start": 159.84, "end": 160.5, "text": "응, 여기"}, {"start": 160.8, "end": 161.315, "text": "그래"},
+            {"start": 170.0, "end": 175.0, "text": "아주 긴 대사라서 두 줄로 합치면 읽기 어려운 문장입니다"}]
+    m = merge_dialog(segs, "text")
+    assert len(m) == 2 and m[0]["text"] == "- 응, 여기\n- 그래" and m[0]["end"] == 161.315
+    assert segs[0]["text"] == "응, 여기"            # 원본은 그대로
+    assert "00:02:39,840 --> 00:02:41,315\n- 응, 여기\n- 그래" in to_srt(m)

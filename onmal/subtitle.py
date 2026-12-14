@@ -46,8 +46,31 @@ def to_txt(segs: list[dict], which: str = "text", mark: bool = False) -> str:
 WRITERS = {".srt": to_srt, ".vtt": to_vtt, ".txt": to_txt}
 
 
-def save(segs: list[dict], path: Path, which: str = "text", mark: bool = False) -> Path:
+def merge_dialog(segs: list[dict], which: str, max_chars: int = 16, max_gap: float = 1.0, max_len: float = 6.0) -> list[dict]:
+    """짧은 대사 두 줄을 한 자막에 '- 대사' 두 줄로 합친다(사용자 예시 SRT 형식). 저장용 사본만 만들고 원본은 건드리지 않는다.
+    두 줄 모두 max_chars 글자 이하, 사이 간격 max_gap 초 이하, 합친 길이 max_len 초 이하일 때만 합친다. 'both'(2개 언어)는 합치지 않는다."""
+    if which == "both":
+        return segs
+    field = "tr" if which == "tr" else "text"
+    out, i = [], 0
+    while i < len(segs):
+        a = segs[i]
+        b = segs[i + 1] if i + 1 < len(segs) else None
+        ta, tb = (a.get(field) or "").strip(), ((b or {}).get(field) or "").strip()
+        if (b and ta and tb and len(ta) <= max_chars and len(tb) <= max_chars and "\n" not in ta + tb
+                and b["start"] - a["end"] <= max_gap and b["end"] - a["start"] <= max_len):
+            out.append({**a, "end": b["end"], field: f"- {ta}\n- {tb}", "uncertain": a.get("uncertain") or b.get("uncertain")})
+            i += 2
+        else:
+            out.append(a)
+            i += 1
+    return out
+
+
+def save(segs: list[dict], path: Path, which: str = "text", mark: bool = False, dialog: bool = False) -> Path:
     path = Path(path)
+    if dialog:
+        segs = merge_dialog(segs, which)
     path.write_text(WRITERS[path.suffix.lower()](segs, which, mark), encoding="utf-8-sig" if path.suffix.lower() == ".srt" else "utf-8")
     return path
 

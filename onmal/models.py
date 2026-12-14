@@ -20,10 +20,70 @@ CATALOG: dict[str, dict] = {
     "hy-mt3-7b": {"kind": "mt", "name": "Hy-MT3-7B (Q4_K_M)", "short": "Hy-MT3-7B", "role": "번역(102개 언어)",
                   "repo": "tencent/Hy-MT3-7B-GGUF", "dir": "Hy-MT3-7B-GGUF", "check": "Hy-MT3-7B-Q4_K_M.gguf",
                   "files": ["Hy-MT3-7B-Q4_K_M.gguf", "LICENSE.txt", "README.md"], "size": "4.8GB",
-                  "license": "Apache 2.0", "note": "번역 후보 3종 비교에서 선정(거부 0건). 원문에 없는 욕을 덧붙이는 경우가 있어 확인 필요"},
+                  "license": "Apache 2.0", "note": "기본 번역 모델. 번역 후보 3종 비교에서 선정(거부 0건). GPU 에 전부 올라가 빠름"},
+    "hy-mt3-30b": {"kind": "mt", "name": "Hy-MT3-30B-A3B (Q4_K_M, 고급 품질)", "short": "Hy-MT3-30B", "role": "번역(고급 품질, 느림)",
+                   "repo": "tencent/Hy-MT3-30B-A3B-GGUF", "dir": "Hy-MT3-30B-A3B-GGUF", "check": "Hy-MT3-30B-A3B-Q4_K_M.gguf",
+                   "files": ["Hy-MT3-30B-A3B-Q4_K_M.gguf", "LICENSE.txt", "README.md"], "size": "18.2GB",
+                   "license": "Apache 2.0", "fit": True,
+                   # 카드 권장값은 temperature 0.7 / top_p 1.0. 자막이 실행마다 크게 달라지지 않게 온도만 낮춘다
+                   "gen": {"temperature": 0.3, "top_p": 1.0, "top_k": -1, "repeat_penalty": 1.0},
+                   "note": "고급 품질용 선택 모델(MoE, 실제 계산 3B). 12GB 그래픽카드에 다 들어가지 않아 일부를 CPU 로 돌림 → 7B 보다 느림"},
+    "gemma4-26b": {"kind": "mt", "engine": "llm", "name": "Gemma 4 26B-A4B 검열 해제 (추천 · 최고 품질)", "short": "Gemma4-26B",
+                   "role": "번역(범용 대형 모델, 고급)", "repo": "huihui-ai/Huihui-gemma-4-26B-A4B-it-qat-q4_0-unquantized-abliterated-GGUF",
+                   "dir": "gemma-4-26b-a4b-abliterated",
+                   "check": "Huihui-gemma-4-26B-A4B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf",
+                   "files": ["Huihui-gemma-4-26B-A4B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf", "README.md"],
+                   "size": "15.6GB", "license": "Apache 2.0", "fit": True,
+                   "gen": {"temperature": 0.3, "top_p": 0.95, "top_k": 64, "repeat_penalty": 1.0},
+                   "note": "Google Gemma 4 의 거부 제거(abliterated)판. 한·일·중 문맥과 말투가 자연스러움. MoE(실제 계산 4B), 일부 CPU 사용"},
+    "gemma4-12b": {"kind": "mt", "engine": "llm", "name": "Gemma 4 12B 검열 해제 (추천 · 빠름)", "short": "Gemma4-12B",
+                   "role": "번역(범용 모델, 빠름)", "repo": "huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF",
+                   "dir": "gemma-4-12b-abliterated",
+                   "check": "Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf",
+                   "files": ["Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf", "README.md"],
+                   "size": "6.9GB", "license": "Apache 2.0",
+                   "gen": {"temperature": 0.3, "top_p": 0.95, "top_k": 64, "repeat_penalty": 1.0},
+                   "note": "Gemma 4 12B 거부 제거판. 그래픽카드에 전부 올라가 빠름"},
+    "gpt-oss-20b": {"kind": "mt", "engine": "llm", "name": "gpt-oss-20b 검열 해제 (OpenAI 오픈소스)", "short": "gpt-oss-20B",
+                    "role": "번역(ChatGPT 오픈소스 모델)", "repo": "bartowski/huihui-ai_Huihui-gpt-oss-20b-BF16-abliterated-GGUF",
+                    "dir": "gpt-oss-20b-abliterated", "check": "huihui-ai_Huihui-gpt-oss-20b-BF16-abliterated-MXFP4_MOE.gguf",
+                    "files": ["huihui-ai_Huihui-gpt-oss-20b-BF16-abliterated-MXFP4_MOE.gguf"], "size": "11.3GB",
+                    "license": "Apache 2.0", "fit": True,
+                    "gen": {"temperature": 0.3, "top_p": 1.0, "top_k": 0, "repeat_penalty": 1.0,
+                            "chat_template_kwargs": {"reasoning_effort": "low"}},
+                    "note": "OpenAI gpt-oss-20b 의 거부 제거판(MoE, 실제 계산 3.6B). 원본은 성적 표현을 거부해 검열 해제판을 씀"},
+    "qwen3-30b": {"kind": "mt", "engine": "llm", "name": "Qwen3-30B-A3B-Instruct-2507 검열 해제", "short": "Qwen3-30B",
+                  "role": "번역(범용 대형 모델)", "repo": "mradermacher/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated-GGUF",
+                  "dir": "qwen3-30b-a3b-abliterated", "check": "Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q4_K_M.gguf",
+                  "files": ["Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated.Q4_K_M.gguf"], "size": "17.3GB",
+                  "license": "Apache 2.0", "fit": True,
+                  "gen": {"temperature": 0.3, "top_p": 0.8, "top_k": 20, "repeat_penalty": 1.0},
+                  "note": "Alibaba Qwen3 의 거부 제거판(MoE, 실제 계산 3B). 중국어 원문에 강함. 일부 CPU 사용"},
+    "gemma3-12b": {"kind": "mt", "engine": "llm", "name": "Gemma 3 12B 검열 해제", "short": "Gemma3-12B",
+                   "role": "번역(범용 모델)", "repo": "mlabonne/gemma-3-12b-it-abliterated-GGUF",
+                   "dir": "gemma-3-12b-abliterated", "check": "gemma-3-12b-it-abliterated.q4_k_m.gguf",
+                   "files": ["gemma-3-12b-it-abliterated.q4_k_m.gguf"], "size": "6.8GB",
+                   "license": "Gemma 이용약관", "no_bundle": True,
+                   "gen": {"temperature": 0.3, "top_p": 0.95, "top_k": 64, "repeat_penalty": 1.0},
+                   "note": "Gemma 이용약관 모델(배포 파일에는 넣지 않고 여기서 받아 씀). 약관에 성적 콘텐츠 제한 조항이 있으니 확인 후 사용"},
+    "cohere-asr": {"kind": "asr", "engine": "cohere", "name": "Cohere Transcribe 2.0", "short": "Cohere 2.0",
+                   "role": "음성 인식(14개 언어, 들은 그대로)", "repo": "CohereLabs/cohere-transcribe-2.0",
+                   "dir": "cohere-transcribe-2.0", "check": "model.safetensors", "size": "4.1GB", "license": "Apache 2.0",
+                   "note": "한·일·중·영·불 등 14개 언어. 단어 시각을 스스로 냄(정렬기 불필요). 별도 transformers 5.27 사용"},
 }
 
-DEFAULTS = ["qwen-asr", "qwen-aligner", "hy-mt3-7b"]          # 첫 실행 때 받기를 권하는 모델
+DEFAULTS = ["qwen-asr", "qwen-aligner", "gemma4-12b"]          # 첫 실행 때 받기를 권하는 모델
+# 배포 파일에 넣는 모델(설치 직후 인터넷 없이 동작). 큰 번역 모델은 '모델' 창에서 받는다(전부 넣으면 약 100GB).
+# 빌드할 때 환경변수 ONMAL_BUNDLE=all 이면 배포 가능한(no_bundle 아님) 모델을 모두 넣는다.
+BUNDLE = ["qwen-asr", "qwen-aligner", "whisper-turbo", "hy-mt3-7b", "gemma4-12b", "cohere-asr"]
+# 처음 고르는 번역 모델: 48문장 비교에서 7B 보다 정확·자연스러움(사용자 결정 2026-12-15)
+DEFAULT_MT = "gemma4-12b"
+
+
+def bundle_keys() -> list[str]:
+    if os.environ.get("ONMAL_BUNDLE") == "all":
+        return [k for k, m in CATALOG.items() if not m.get("no_bundle")]
+    return list(BUNDLE)
 
 
 def path(key: str) -> Path:
@@ -48,6 +108,8 @@ def download(key: str) -> Path:
         from huggingface_hub import snapshot_download
         dst = paths.MODELS_W / m["dir"]
         snapshot_download(m["repo"], local_dir=str(dst), allow_patterns=m.get("files"))
+        from .update import make_manifest                 # 원본 해시와 대조하고 무결성 기준(manifest.json)을 남긴다
+        make_manifest(key, dst, source="download")
         return dst
     finally:
         if old is None:

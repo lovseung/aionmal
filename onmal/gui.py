@@ -10,13 +10,17 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QRect, QSettings, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import models, paths, subtitle, update
+from . import models, paths, prompt_ui, subtitle, update
+from .help import MODEL_HELP, HelpDialog
+from .player import Player
+from .skin import Canvas, SkinDialog
+from .skin import load_cfg as skin_cfg
 from .version import APP_NAME, AUTHOR, RELEASE_DATE, VERSION
 
 MEDIA_EXT = {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts", ".flv", ".mp3", ".wav", ".m4a", ".aac",
@@ -25,7 +29,7 @@ LANGS = [("ko", "한국어"), ("ja", "일본어"), ("zh", "중국어"), ("en", "
          ("de", "독일어"), ("ru", "러시아어"), ("pt", "포르투갈어"), ("it", "이탈리아어"), ("vi", "베트남어"), ("th", "태국어"),
          ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어"), ("tr", "터키어")]
 LANG_NAME = dict(LANGS)
-STAGE_NAME = {"extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "mt_load": "번역 모델 불러오는 중", "mt": "번역"}
+STAGE_NAME = {"paused": "일시정지됨", "extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "mt_load": "번역 모델 불러오는 중", "mt": "번역"}
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 DARK = {"bg": "#14161C", "panel": "#1B1E27", "line": "#2A2E3A", "btn": "#2A2E3A", "btnh": "#343947", "btnl": "#353A49",
@@ -37,7 +41,8 @@ LIGHT = {"bg": "#F4F5F8", "panel": "#FFFFFF", "line": "#D9DCE3", "btn": "#ECEEF2
 
 STYLE = """
 * {{ font-family: 'Malgun Gothic', 'Segoe UI'; font-size: 13px; color: {text}; }}
-QMainWindow, QDialog {{ background: {bg}; }}
+QMainWindow {{ background: {winbg}; }}
+QDialog {{ background: {bg}; }}
 #header {{ background: {panel}; border-bottom: 1px solid {line}; }}
 #title {{ font-size: 20px; font-weight: 700; color: {white}; }}
 #titleAccent {{ font-size: 20px; font-weight: 700; color: {accent}; }}
@@ -58,6 +63,8 @@ QPushButton#danger:disabled {{ border-color: {btnl}; color: #6B7080; }}
 QTableWidget, QListWidget {{ background: {input}; border: 1px solid {line}; border-radius: 8px; gridline-color: {line};
                selection-background-color: {sel}; selection-color: {white}; outline: none; }}
 QTableWidget::item {{ padding: 4px 6px; }}
+QHeaderView {{ background: {hdr}; border: none; }}
+QTableCornerButton::section {{ background: {hdr}; border: none; }}
 QHeaderView::section {{ background: {hdr}; border: none; border-bottom: 1px solid {line}; padding: 6px; color: {head}; }}
 QPlainTextEdit {{ background: {input}; border: 1px solid {line}; border-radius: 8px; font-family: Consolas, 'Malgun Gothic'; }}
 QProgressBar {{ background: {input}; border: 1px solid {line}; border-radius: 7px; height: 16px; text-align: center; }}
@@ -77,6 +84,14 @@ QToolTip {{ background: {btn}; color: {text}; border: 1px solid {btnl}; padding:
 QMenu {{ background: {panel}; border: 1px solid {btnl}; }}
 QMenu::item:selected {{ background: {sel}; }}
 QStatusBar {{ background: {panel}; border-top: 1px solid {line}; }}
+QTabWidget::pane {{ border: 1px solid {line}; border-radius: 6px; background: {panel}; }}
+QTabBar::tab {{ background: {btn}; padding: 6px 14px; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }}
+QTabBar::tab:selected {{ background: {accent}; color: #14161C; font-weight: 700; }}
+QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 7px; border: 1px solid {btnl}; background: {input}; }}
+QRadioButton::indicator:checked {{ background: {accent}; border-color: {accent}; }}
+QTextBrowser {{ background: {input}; border: 1px solid {line}; border-radius: 8px; }}
+QPushButton#pause {{ border: 1px solid #8A7A2A; color: #F5C400; }}
+QPushButton#pause:disabled {{ border-color: {btnl}; color: #6B7080; }}
 """
 
 
@@ -448,7 +463,7 @@ class ModelDialog(QDialog):
             self.t.setCellWidget(r, 0, w)
             for c, val in enumerate([m["name"], m["role"], m["size"], m["license"]], 1):
                 it = QTableWidgetItem(val)
-                it.setToolTip(m.get("note", ""))
+                it.setToolTip(MODEL_HELP.get(key, m.get("note", "")))
                 self.t.setItem(r, c, it)
             inst = models.installed(key)
             running = self.win.running_models()
@@ -541,13 +556,16 @@ class Main(QMainWindow):
         self.filling = False
         self.out_dir = self.settings.value("job/out_dir", str(paths.DEFAULT_OUT))
         self._build()
+        self.theme = "dark"
+        self.paused = False
         self.apply_theme(self.settings.value("ui/theme", "dark"))
+        self.update_prompt_summary()
         g = self.settings.value("window/geometry")
         if g:
             self.restoreGeometry(g)
         else:
             self.resize(1380, 860)
-        s = self.settings.value("window/split")
+        s = self.settings.value("window/split3")
         if s:
             self.split.restoreState(s)
         QTimer.singleShot(0, self.ensure_on_screen)
@@ -570,7 +588,7 @@ class Main(QMainWindow):
 
     # ---------- 화면 ----------
     def _build(self):
-        root = QWidget()
+        root = self.canvas = Canvas()
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -602,10 +620,12 @@ class Main(QMainWindow):
             c.setObjectName("chip")
             c.setToolTip(tip)
             hl.addWidget(c)
-        for text, tip, fn in (("모델", "모델 내려받기·사용 설정·무결성 검사(Ctrl+M)", self.open_models),
-                              ("업데이트", "프로그램·AI 모델의 새 버전 확인과 설치", self.open_update),
-                              ("테마", "다크/라이트 전환", self.toggle_theme),
-                              ("정보", "버전·라이선스 정보", self.about)):
+        for text, tip, fn in (("사용법", "<b>사용법</b> (F1)<br>처음 쓰는 순서, 진행 중 조작, 모델 고르는 법, 단축키를 보여 줍니다.", self.open_help),
+                              ("모델", "<b>모델 관리</b> (Ctrl+M)<br>모델 내려받기·사용 설정·무결성 검사.<br>예) 고급 번역용 Hy-MT3-30B 받기", self.open_models),
+                              ("업데이트", "<b>업데이트</b><br>프로그램·AI 모델의 새 버전을 확인하고 고른 것만 설치합니다.", self.open_update),
+                              ("스킨", "<b>스킨</b><br>배경 사진, 맞춤 방식, 패널 투명도·어둡게·흐림을 정합니다.", self.open_skin),
+                              ("테마", "<b>테마</b><br>다크/라이트 전환", self.toggle_theme),
+                              ("정보", "<b>정보</b><br>버전·라이선스 정보", self.about)):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(fn)
@@ -656,7 +676,8 @@ class Main(QMainWindow):
         self.cb_src.addItem("자동 감지", "")
         for c, n in LANGS:
             self.cb_src.addItem(n, c)
-        self.cb_asr = combo("인식 모델(ASR)", "Qwen3-ASR: 정확도 우선, 52개 언어.\nfaster-whisper turbo: 가볍고 빠름. 욕설을 별표로 적는 경우가 보고되어 별표가 나오면 ⚠ 표시.")
+        self.cb_asr = combo("인식 모델(ASR)", "<b>인식 모델</b><br>목록의 모델에 마우스를 올리면 자세한 설명이 나옵니다.<br>"
+                                             "Qwen3-ASR: 52개 언어 · Cohere 2.0: 14개 언어 고정밀 · Whisper: 가볍고 빠름")
         self.ck_align = QCheckBox("정밀 시각 정렬(Qwen3-ForcedAligner)")
         self.ck_align.setToolTip("단어·글자 단위로 시작·끝 시각을 맞춥니다. 끄면 빠르지만 자막 시각이 거칠어집니다.\n지원: 한·일·중·영 등 11개 언어")
         self.ck_align.setChecked(self.settings.value("job/align", "true") == "true")
@@ -665,7 +686,21 @@ class Main(QMainWindow):
         self.cb_tgt.addItem("번역 안 함", "")
         for c, n in LANGS:
             self.cb_tgt.addItem(n, c)
-        self.cb_mt = combo("번역 모델", "Hy-MT3-7B: 로컬 번역 전용 모델(Apache 2.0). 순화·생략 금지 지시로 번역합니다.")
+        self.cb_mt = combo("번역 모델", "<b>번역 모델</b><br>목록의 모델에 마우스를 올리면 자세한 설명이 나옵니다.<br>"
+                                         "기본은 Hy-MT3-7B(빠름). 더 좋은 번역이 필요하면 30B·Gemma 4 등 큰 모델(느림).")
+        row = QHBoxLayout()
+        b = QPushButton("번역 지시문 · 용어집…")
+        b.setToolTip("<b>번역 지시문 · 용어집</b><br>수위(원문 그대로/더 강하게), 자연스럽게 다듬기, 대사 끝 마침표 빼기, 문체, "
+                     "자유 지시문, 배경 정보, 용어집을 정합니다. 모든 번역 모델에 같은 형식으로 전달됩니다.<br>"
+                     "예) 지시문 ‘신음 소리는 아앙·하읏 처럼 한국어 의성어로’")
+        b.clicked.connect(self.open_prompt)
+        row.addWidget(b)
+        sl.addLayout(row)
+        self.lbl_prompt = QLabel("")
+        self.lbl_prompt.setObjectName("hint")
+        self.lbl_prompt.setWordWrap(True)
+        self.lbl_prompt.setToolTip("지금 적용되는 번역 지시 요약")
+        sl.addWidget(self.lbl_prompt)
         self.cb_dev = combo("처리 장치", "자동: NVIDIA GPU 를 쓰고, 메모리가 모자라면 CPU 로 바꿉니다.\nCPU: 느리지만 GPU 없이 동작합니다.")
         self.cb_dev.addItem("자동 (GPU 우선)", "auto")
         self.cb_dev.addItem("CPU 만", "cpu")
@@ -673,6 +708,11 @@ class Main(QMainWindow):
         self.ck_mark.setToolTip("잘 안 들려 확실하지 않은 구간 앞에 [?] 를 붙여 저장합니다. 끄면 표시 없이 저장합니다.")
         self.ck_mark.setChecked(self.settings.value("job/mark", "false") == "true")
         sl.addWidget(self.ck_mark)
+        self.ck_dialog = QCheckBox("저장할 때 짧은 대사 두 줄 합치기( - 표시)")
+        self.ck_dialog.setToolTip("<b>대화 두 줄 합치기</b><br>짧은 대사 두 줄을 한 자막에 ‘- ’를 붙여 합쳐 저장합니다.<br>"
+                                  "예)<br>00:02:39,840 --> 00:02:41,315<br>- 응, 여기<br>- 그래")
+        self.ck_dialog.setChecked(self.settings.value("job/dialog", "false") == "true")
+        sl.addWidget(self.ck_dialog)
         for cb, key in ((self.cb_src, "job/src"), (self.cb_tgt, "job/tgt"), (self.cb_dev, "job/device")):
             i = cb.findData(self.settings.value(key, cb.itemData(0)))
             cb.setCurrentIndex(max(i, 0))
@@ -698,15 +738,24 @@ class Main(QMainWindow):
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
         hh.setSectionResizeMode(4, QHeaderView.Stretch)
-        for c, w in ((0, 46), (1, 104), (2, 104), (5, 120)):
+        for c, w in ((0, 40), (1, 92), (2, 92), (5, 104)):
             self.table.setColumnWidth(c, w)
         self.table.itemChanged.connect(self.on_edit)
+        self.table.cellClicked.connect(self.on_row_click)
         mcl.addWidget(self.table, 1)
         ml.addWidget(mc)
         self.split.addWidget(mid)
+        pc_, pcl = card("④ 재생", "줄을 누르면 그 대사부터 재생 · Space 재생/멈춤")
+        self.player = Player(self.settings)
+        self.player.rowChanged.connect(self.on_play_row)
+        self.player.setStartHere.connect(lambda r, t: self.set_time(r, 1, t))
+        self.player.setEndHere.connect(lambda r, t: self.set_time(r, 2, t))
+        pcl.addWidget(self.player, 1)
+        self.split.addWidget(pc_)
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
-        self.split.setSizes([330, 1050])
+        self.split.setStretchFactor(2, 1)
+        self.split.setSizes([270, 720, 470])
 
         # 실행 버튼
         act = QHBoxLayout()
@@ -719,9 +768,16 @@ class Main(QMainWindow):
         self.b_all.setToolTip("선택한 파일을 인식하고 바로 번역합니다(Ctrl+Enter).")
         self.b_queue = QPushButton("목록 전체 처리")
         self.b_queue.setToolTip("목록의 모든 파일을 인식(+번역)하고 출력 폴더에 자동 저장합니다.")
+        self.b_pause = QPushButton("일시정지")
+        self.b_pause.setObjectName("pause")
+        self.b_pause.setToolTip("<b>일시정지 / 계속</b> (Ctrl+P)<br>지금 처리 중인 문장·묶음이 끝나면 잠시 멈춥니다. 다시 누르면 이어서 합니다.<br>"
+                                "그래픽 메모리는 그대로 잡고 있습니다.")
+        self.b_stop = QPushButton("정지")
+        self.b_stop.setToolTip("<b>정지</b><br>작업을 끝냅니다. 번역 중이면 <b>그때까지 번역한 줄은 남깁니다</b>.<br>"
+                               "인식 중이면 이전 결과를 그대로 둡니다. 남은 줄은 ‘번역’을 다시 누르면 처음부터 다시 번역합니다.")
         self.b_cancel = QPushButton("취소")
         self.b_cancel.setObjectName("danger")
-        self.b_cancel.setToolTip("진행 중인 작업을 멈춥니다(Esc). 모델이 메모리에서 내려갑니다.")
+        self.b_cancel.setToolTip("<b>취소</b> (Esc)<br>즉시 멈추고 이번 작업 결과를 버립니다. 모델이 메모리에서 내려갑니다.")
         self.b_retry = QPushButton("다시 시도")
         self.b_retry.setToolTip("마지막 작업을 같은 설정으로 다시 실행합니다.")
         self.b_save = QPushButton("저장")
@@ -733,6 +789,8 @@ class Main(QMainWindow):
         self.b_all.clicked.connect(lambda: self.start("all"))
         self.b_queue.clicked.connect(self.start_queue)
         self.b_cancel.clicked.connect(self.cancel)
+        self.b_pause.clicked.connect(self.toggle_pause)
+        self.b_stop.clicked.connect(self.stop_job)
         self.b_retry.clicked.connect(self.retry)
         self.b_out.clicked.connect(self.pick_out)
         menu = QMenu(self)
@@ -749,12 +807,12 @@ class Main(QMainWindow):
         for b in (self.b_asr, self.b_mt, self.b_all, self.b_queue):
             act.addWidget(b)
         act.addStretch()
-        for b in (self.b_cancel, self.b_retry, self.b_out, self.b_save):
+        for b in (self.b_pause, self.b_stop, self.b_cancel, self.b_retry, self.b_out, self.b_save):
             act.addWidget(b)
         bl.addLayout(act)
 
         # 진행·로그
-        pc, pl = card("④ 진행")
+        pc, pl = card("⑤ 진행")
         r = QHBoxLayout()
         self.lbl_stage = QLabel("대기 중")
         self.lbl_eta = QLabel("")
@@ -770,25 +828,61 @@ class Main(QMainWindow):
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(3000)
-        self.logbox.setFixedHeight(120)
+        self.logbox.setFixedHeight(78)
         self.logbox.setToolTip("작업 기록과 오류. logs 폴더에도 저장됩니다.")
         pl.addWidget(self.logbox)
         bl.addWidget(pc)
 
         for seq, fn in (("Ctrl+O", self.pick_files), ("Ctrl+R", lambda: self.start("asr")), ("Ctrl+T", lambda: self.start("mt")),
                         ("Ctrl+Return", lambda: self.start("all")), ("Escape", self.cancel), ("Ctrl+M", self.open_models),
-                        ("Ctrl+S", lambda: self.save_all(self.cur, ask=True))):
+                        ("Ctrl+S", lambda: self.save_all(self.cur, ask=True)), ("F1", self.open_help),
+                        ("Ctrl+P", self.toggle_pause), ("Ctrl+[", lambda: self.player.mark_here(True)),
+                        ("Ctrl+]", lambda: self.player.mark_here(False))):
             a = QAction(self)
             a.setShortcut(QKeySequence(seq))
             a.triggered.connect(fn)
             self.addAction(a)
 
-    def apply_theme(self, name: str):
-        self.theme = name if name in ("dark", "light") else "dark"
-        self.colors = DARK if self.theme == "dark" else LIGHT
-        QApplication.instance().setStyleSheet(STYLE.format(**self.colors))
+    def apply_theme(self, name: str | None = None):
+        """테마 + 스킨. 스킨이 있으면 창 배경은 그림(Canvas)이 그리고, 카드·패널은 '패널 투명도'만큼 비친다."""
+        if name:
+            self.theme = name if name in ("dark", "light") else "dark"
+        self.colors = dict(DARK if self.theme == "dark" else LIGHT)
+        c = dict(self.colors, winbg=self.colors["bg"])
+        sk = skin_cfg(self.settings)
+        pix = QPixmap(sk["path"]) if sk["path"] else None
+        if sk["path"] and (pix is None or pix.isNull()):
+            self.log(f"스킨 사진을 열 수 없어 기본 스킨으로 돌아갑니다: {sk['path']}")
+            self.settings.setValue("skin/path", "")
+            pix = None
+        if pix is not None:
+            a = sk["opacity"] / 100
+
+            def rgba(h: str, k: float = 1.0) -> str:
+                h = h.lstrip("#")
+                return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{min(a * k, 1):.2f})"
+            c.update(winbg="transparent", panel=rgba(c["panel"]), input=rgba(c["input"]), hdr=rgba(c["hdr"]),
+                     btn=rgba(c["btn"], 1.2), btnh=rgba(c["btnh"], 1.4))
+        self.canvas.set_skin(pix, sk["fit"], sk["dim"], sk["blur"], sk["path"])
+        QApplication.instance().setStyleSheet(STYLE.format(**c))
         self.settings.setValue("ui/theme", self.theme)
         self.fill_table()
+
+    def open_skin(self):
+        d = SkinDialog(self)
+        d.changed.connect(lambda: self.apply_theme())
+        d.exec()
+
+    def open_help(self):
+        HelpDialog(self).exec()
+
+    def open_prompt(self):
+        if prompt_ui.PromptDialog(self).exec():
+            self.update_prompt_summary()
+            self.log("번역 지시문을 저장했습니다: " + prompt_ui.summary(prompt_ui.load_opts()))
+
+    def update_prompt_summary(self):
+        self.lbl_prompt.setText(prompt_ui.summary(prompt_ui.load_opts()))
 
     def toggle_theme(self):
         self.apply_theme("light" if self.theme == "dark" else "dark")
@@ -813,12 +907,14 @@ class Main(QMainWindow):
 
     def refresh_choices(self):
         for cb, role, skey in ((self.cb_asr, "asr", "job/asr"), (self.cb_mt, "mt", "job/mt")):
-            want = cb.currentData() or self.settings.value(skey, "")
+            want = cb.currentData() or self.settings.value(skey, "") or (models.DEFAULT_MT if role == "mt" else "")
             cb.blockSignals(True)
             cb.clear()
             for key, m in models.CATALOG.items():
                 if m["kind"] == role and self.enabled(key):
                     cb.addItem(m["name"] + ("" if models.installed(key) else "  (설치 필요)"), key)
+                    cb.setItemData(cb.count() - 1, MODEL_HELP.get(key, m.get("note", "")) + f"<br><i>크기 {m['size']} · {m['license']}</i>",
+                                   Qt.ToolTipRole)
             i = cb.findData(want)
             cb.setCurrentIndex(max(i, 0))
             cb.blockSignals(False)
@@ -907,6 +1003,7 @@ class Main(QMainWindow):
 
     def select_file(self, path: str | None):
         self.cur = path
+        self.player.load(path)
         self.fill_table()
         self.update_buttons()
 
@@ -945,6 +1042,8 @@ class Main(QMainWindow):
                     it.setBackground(edit)
                 self.table.setItem(r, c, it)
         self.table.resizeRowsToContents()
+        if hasattr(self, "player"):
+            self.player.set_segments(segs)
         d = self.files.get(self.cur) if self.cur else None
         if d and segs:
             n_u = sum(1 for s in segs if s.get("uncertain"))
@@ -978,6 +1077,29 @@ class Main(QMainWindow):
         s["edited"] = True
         QTimer.singleShot(0, self.fill_table)
 
+    def on_row_click(self, r: int, c: int):
+        segs = self.files.get(self.cur, {}).get("segments", []) if self.cur else []
+        if 0 <= r < len(segs) and c in (0, 1, 2, 5):          # 글자 칸은 두 번 눌러 고치므로 시각·번호 칸에서만 바로 재생
+            self.player.seek_to(segs[r]["start"])
+        elif 0 <= r < len(segs):
+            self.player.seek_to(segs[r]["start"], play=False)
+
+    def on_play_row(self, r: int):
+        if r >= 0 and r < self.table.rowCount() and self.table.state() != QAbstractItemView.EditingState:
+            self.table.selectRow(r)
+            self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
+
+    def set_time(self, r: int, col: int, t: float):
+        """플레이어 메뉴 ‘지금 위치를 시작/끝으로’: 싱크가 어긋난 줄을 손으로 맞춤."""
+        segs = self.files.get(self.cur, {}).get("segments", []) if self.cur else []
+        if 0 <= r < len(segs):
+            segs[r]["start" if col == 1 else "end"] = round(t, 3)
+            if segs[r]["end"] <= segs[r]["start"]:
+                segs[r]["end"] = round(segs[r]["start"] + 0.5, 3)
+            segs[r]["edited"] = True
+            self.log(f"{r + 1}번 줄 {'시작' if col == 1 else '끝'}을 {ts(t)} 로 고쳤습니다.")
+            self.fill_table()
+
     # ---------- 작업 ----------
     def update_buttons(self):
         busy = self.proc is not None
@@ -988,6 +1110,9 @@ class Main(QMainWindow):
         self.b_mt.setEnabled(has_segs and not busy)
         self.b_queue.setEnabled(bool(self.files) and not busy)
         self.b_cancel.setEnabled(busy)
+        self.b_pause.setEnabled(busy)
+        self.b_stop.setEnabled(busy)
+        self.b_pause.setText("계속" if busy and self.paused else "일시정지")
         self.b_retry.setEnabled(not busy and self.job is not None)
         self.b_save.setEnabled(has_segs and not busy)
         self.flist.setEnabled(not busy)
@@ -1012,12 +1137,15 @@ class Main(QMainWindow):
             self.settings.setValue(k, cb.currentData())
         self.settings.setValue("job/align", "true" if self.ck_align.isChecked() else "false")
         self.settings.setValue("job/mark", "true" if self.ck_mark.isChecked() else "false")
+        self.settings.setValue("job/dialog", "true" if self.ck_dialog.isChecked() else "false")
         d = self.files[path]
         return {"mode": mode, "input": path, "segments": d["segments"] if mode == "mt" else [],
                 "src": self.cb_src.currentData() or (d["lang"] if mode == "mt" else None), "tgt": tgt or None,
                 "asr": models.CATALOG[asr_key]["engine"] if asr_key else "qwen", "asr_key": asr_key, "mt_key": mt_key,
                 "aligner": self.ck_align.isChecked() and self.ck_align.isEnabled(), "device": self.cb_dev.currentData(),
-                "mt_model": str(models.path(mt_key)) if mt_key else "", "work": str(paths.CACHE / "work")}
+                "mt_model": str(models.path(mt_key)) if mt_key else "", "work": str(paths.CACHE / "work"),
+                "mt_opts": prompt_ui.load_opts(), "stop_file": str(paths.CACHE / "job.stop"),
+                "pause_file": str(paths.CACHE / "job.pause")}
 
     def start(self, mode: str):
         if self.proc or not self.cur:
@@ -1048,6 +1176,10 @@ class Main(QMainWindow):
         self.job = job
         jf = paths.CACHE / "job.json"
         jf.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+        for f in (paths.CACHE / "job.stop", paths.CACHE / "job.pause"):   # 지난 작업의 신호 파일이 남아 있으면 지운다
+            f.unlink(missing_ok=True)
+        self.paused = False
+        self.stopped = False
         self.proc = QProcess(self)
         env = self.proc.processEnvironment()
         env = env.systemEnvironment()
@@ -1105,6 +1237,17 @@ class Main(QMainWindow):
                 self.lbl_eta.setText(f"{done}/{total}{unit} · {speed:.1f}{unit}/초 · 남은 시간 약 {fmt_dur(eta)} · 경과 {fmt_dur(time.time() - self.job_t0)}")
             elif t == "log":
                 self.log(m["msg"])
+            elif t == "paused":
+                self.lbl_stage.setText("일시정지됨 — ‘계속’을 누르면 이어서 합니다")
+                self.bar.setRange(0, 100)
+                self.pause_t = time.time()
+            elif t == "resumed":
+                gap = time.time() - getattr(self, "pause_t", time.time())
+                self.stage_t0 += gap                       # 멈춘 시간은 속도·남은 시간 계산에서 뺀다
+                self.job_t0 += gap
+                self.lbl_stage.setText(STAGE_NAME.get(self.stage, "준비 중") + "…")
+            elif t == "stopped":
+                self.stopped = True
             elif t in ("partial", "result"):
                 d = self.files[self.job["input"]]
                 d["segments"] = m.get("segments", [])
@@ -1136,10 +1279,22 @@ class Main(QMainWindow):
         self.proc = None
         self.stage = ""
         self.bar.setRange(0, 100)
-        if cancelled:
+        self.paused = False
+        for f in (paths.CACHE / "job.stop", paths.CACHE / "job.pause"):
+            f.unlink(missing_ok=True)
+        if getattr(self, "stopped", False) or (job.get("stop_req") and not self.got_result):
+            self.lbl_stage.setText("정지됨 · 이전 결과 유지")
+            self.bar.setValue(0)
+            self.log("정지했습니다. 이전 결과는 그대로 둡니다.")
+            self.queue = []
+        elif cancelled:
             self.lbl_stage.setText("취소됨")
             self.bar.setValue(0)
             self.log("취소했습니다.")
+            self.queue = []
+        elif self.got_result and job.get("stop_req"):
+            self.lbl_stage.setText("정지됨 · 번역한 줄까지 남김")
+            self.bar.setValue(0)
             self.queue = []
         elif self.got_result:
             self.lbl_stage.setText(f"완료 · {fmt_dur(time.time() - self.job_t0)}")
@@ -1153,7 +1308,7 @@ class Main(QMainWindow):
         self.update_chips()
         self.update_buttons()
         # 목록 전체 처리 중이면 다음 파일로. 마지막 파일이었으면 next_in_queue 가 '끝났습니다'를 알린다(빠뜨리면 완료 안내가 안 나옴)
-        if job.get("auto_save") and not cancelled:
+        if job.get("auto_save") and not cancelled and not job.get("stop_req"):
             QTimer.singleShot(200, self.next_in_queue)
 
     def cancel(self):
@@ -1164,9 +1319,35 @@ class Main(QMainWindow):
             self.proc.kill()                          # 자식(llama-server)은 worker 의 with 블록이 못 닫으므로 아래에서 정리
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.proc.processId())], capture_output=True, creationflags=NOWIN)
 
+    def toggle_pause(self):
+        if not self.proc:
+            return
+        f = paths.CACHE / "job.pause"
+        self.paused = not self.paused
+        if self.paused:
+            f.write_text("1", encoding="utf-8")
+            self.log("일시정지 요청: 지금 처리 중인 문장·묶음이 끝나면 멈춥니다.")
+            self.lbl_stage.setText("일시정지 요청됨 — 지금 묶음이 끝나면 멈춥니다")
+        else:
+            f.unlink(missing_ok=True)
+            self.log("계속합니다.")
+        self.update_buttons()
+
+    def stop_job(self):
+        if not self.proc:
+            return
+        self.job["stop_req"] = True
+        self.queue = []
+        (paths.CACHE / "job.stop").write_text("1", encoding="utf-8")
+        (paths.CACHE / "job.pause").unlink(missing_ok=True)
+        self.paused = False
+        self.log("정지 요청: 지금 처리 중인 문장·묶음이 끝나면 멈춥니다(번역한 줄은 남김).")
+        self.lbl_stage.setText("정지하는 중…")
+        self.update_buttons()
+
     def retry(self):
         if self.job and not self.proc:
-            job = dict(self.job)
+            job = {k: v for k, v in self.job.items() if k != "stop_req"}
             if job["mode"] == "mt":
                 job["segments"] = self.files[job["input"]]["segments"]
             self.run_job(job)
@@ -1189,7 +1370,7 @@ class Main(QMainWindow):
         default = str(Path(self.out_dir) / f"{Path(self.cur).stem}.{tag}{ext}")
         f, _ = QFileDialog.getSaveFileName(self, "저장", default, f"*{ext}")
         if f:
-            subtitle.save(d["segments"], Path(f), which, self.ck_mark.isChecked())
+            subtitle.save(d["segments"], Path(f), which, self.ck_mark.isChecked(), self.ck_dialog.isChecked())
             self.log(f"저장: {f}")
 
     def save_all(self, path: str | None, ask: bool):
@@ -1198,13 +1379,13 @@ class Main(QMainWindow):
         d = self.files[path]
         out = Path(self.out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        stem, mark = Path(path).stem, self.ck_mark.isChecked()
+        stem, mark, dlg = Path(path).stem, self.ck_mark.isChecked(), self.ck_dialog.isChecked()
         saved = []
         for ext in (".srt", ".vtt", ".txt"):
-            saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['lang'] or 'orig'}{ext}", "text", mark))
+            saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['lang'] or 'orig'}{ext}", "text", mark, dlg))
         if any(s.get("tr") for s in d["segments"]):
             for ext in (".srt", ".vtt", ".txt"):
-                saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['tgt']}{ext}", "tr", mark))
+                saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['tgt']}{ext}", "tr", mark, dlg))
             saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['lang']}+{d['tgt']}.srt", "both", mark))
         (out / f"{stem}.onmal.json").write_text(json.dumps({"source": path, **d}, ensure_ascii=False, indent=1), encoding="utf-8")
         self.log(f"저장 {len(saved) + 1}개 → {out}")
@@ -1225,9 +1406,10 @@ class Main(QMainWindow):
             self.cancel()
             if self.proc:
                 self.proc.waitForFinished(5000)
+        self.player.mp.stop()
         st = self.settings
         st.setValue("window/geometry", self.saveGeometry())
-        st.setValue("window/split", self.split.saveState())
+        st.setValue("window/split3", self.split.saveState())
         st.sync()
         super().closeEvent(e)
 
