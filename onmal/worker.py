@@ -25,6 +25,9 @@ def run(job: dict) -> dict:
     work = Path(job.get("work") or paths.CACHE / "work")
     work.mkdir(parents=True, exist_ok=True)
 
+    if mode == "selftest":
+        return selftest(job["key"])
+
     if mode in ("asr", "all"):
         from . import asr, media
         emit(t="stage", stage="extract")
@@ -58,13 +61,58 @@ def run(job: dict) -> dict:
     return result
 
 
+def selftest(key: str) -> dict:
+    """모델을 실제로 불러와 짧은 시험 음성(안녕하세요. 음성 인식 시험입니다.)을 처리해 본다. 업데이트 뒤 검증·오프라인 시험용."""
+    from . import asr, models, paths
+    from .translate import LlamaServer, build_prompt
+    wav = str(paths.ROOT / "onmal" / "assets" / "selftest_ko.wav")
+    t0 = time.time()
+    kind = models.CATALOG[key]["kind"]
+    if kind == "mt":
+        with LlamaServer(models.path(key)) as srv:
+            out = srv.chat(build_prompt("안녕하세요. 음성 인식 시험입니다.", "en", []))
+        detail = out
+    else:
+        eng = asr.WhisperEngine() if key == "whisper-turbo" else asr.QwenEngine(use_aligner=(key == "qwen-aligner"))
+        segs, lang = eng.transcribe(wav, None)
+        out = " ".join(s.get("text", "") for s in segs)
+        detail = f"[{lang}] {out} / 구간 {len(segs)}개 {[(s['start'], s['end']) for s in segs]}"
+    ok = bool(out.strip())
+    emit(t="log", msg=f"자체 점검 {models.CATALOG[key]['name']}: {'통과' if ok else '실패'} ({time.time() - t0:.0f}초) {detail}")
+    if not ok:
+        raise RuntimeError(f"{models.CATALOG[key]['name']} 자체 점검 실패: 결과가 비어 있습니다.")
+    return {"segments": [], "lang": "", "selftest": {"key": key, "ok": ok, "out": out}}
+
+
+# 라이브러리(torch·transformers·파일 시스템)가 낸 영어 오류 앞에 한국어 설명을 붙인다. 원문은 원인 추적용으로 괄호 뒤에 남긴다.
+KO_ERRORS = [
+    (("out of memory", "CUDA_ERROR_OUT_OF_MEMORY"), "GPU 메모리가 부족합니다. 다른 프로그램을 닫거나 처리 장치를 CPU 로 바꿔 다시 시도하세요."),
+    (("No space left", "Errno 28"), "디스크 공간이 부족합니다. 공간을 확보한 뒤 다시 시도하세요."),
+    (("Permission denied", "Errno 13", "Access is denied"), "파일에 접근할 권한이 없습니다. 다른 프로그램이 파일을 쓰고 있지 않은지 확인하세요."),
+    (("No such file", "Errno 2", "cannot find the file"), "파일이나 폴더를 찾을 수 없습니다."),
+    (("CUDA", "cuda", "cudnn", "cublas"), "GPU(CUDA) 처리 중 오류가 났습니다. 그래픽 드라이버를 확인하거나 처리 장치를 CPU 로 바꿔 보세요."),
+    (("Connection", "timed out", "urlopen"), "번역 서버와 통신하지 못했습니다. 다시 시도하세요."),
+    (("MemoryError",), "컴퓨터 메모리(RAM)가 부족합니다."),
+]
+
+
+def korean_error(e: BaseException) -> str:
+    raw = f"{type(e).__name__}: {e}"
+    if any("\uac00" <= c <= "\ud7a3" for c in str(e)):      # 이미 한국어로 쓴 오류(프로그램 자체 메시지)는 그대로
+        return str(e)
+    for keys, ko in KO_ERRORS:
+        if any(k in raw for k in keys):
+            return f"{ko}\n(원문 오류: {raw[:300]})"
+    return f"처리 중 예상하지 못한 오류가 났습니다.\n(원문 오류: {raw[:300]})"
+
+
 def main() -> int:
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     try:
         emit(t="result", **run(job))
         return 0
     except Exception as e:  # noqa: BLE001
-        emit(t="error", msg=str(e), trace=traceback.format_exc()[-2000:])
+        emit(t="error", msg=korean_error(e), trace=traceback.format_exc()[-2000:])
         return 1
 
 

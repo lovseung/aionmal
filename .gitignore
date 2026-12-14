@@ -49,3 +49,7 @@ samples/
 bin/
 config/
 output/
+# 자체 점검용 짧은 음성(프로그램에 포함, Windows 기본 음성으로 만든 것)
+!onmal/assets/selftest_ko.wav
+# 사용자 메모 폴더(올리지 않음)
+수정할 것/

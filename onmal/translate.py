@@ -152,14 +152,22 @@ def split_proportional(text: str, weights: list[int], nospace: bool) -> list[str
     for w in weights[:-1]:
         acc += w or 1
         target = round(len(text) * acc / total)
+        prev = cuts[-1] if cuts else 0
+        # 줄마다 최소 1글자가 남는 자를 범위(문장부호 뒤에서 자르다 마지막 줄이 비던 문제, Portable 시험에서 확인)
+        lo, hi = prev + 1, len(text) - (len(weights) - 1 - len(cuts))
         if nospace:
             # 목표 지점 앞뒤 4글자 안에 문장부호가 있으면 그 뒤에서 자른다
             near = [k + 1 for k in range(max(0, target - 4), min(len(text), target + 4)) if text[k] in "，、。,.!?！？…"]
             pos = min(near, key=lambda k: abs(k - target)) if near else target
+            pos = min(max(pos, lo), hi) if lo <= hi else max(pos, prev)
         else:
-            spaces = [k for k, c in enumerate(text) if c == " "]
-            pos = min(spaces, key=lambda k: abs(k - target)) + 1 if spaces else target
-        cuts.append(max(pos, cuts[-1] if cuts else 0))
+            # 띄어 쓰는 언어는 단어를 절대 쪼개지 않는다. 빈 줄이 안 생기는 공백을 먼저 고르고,
+            # 단어 수가 줄 수보다 적으면 빈 줄을 허용한다(문장 전체가 앞 줄에 있으므로 뜻은 빠지지 않음)
+            spaces = [k + 1 for k, c in enumerate(text) if c == " " and k + 1 > prev]
+            ok = [k for k in spaces if lo <= k <= hi]
+            pool = ok or spaces
+            pos = min(pool, key=lambda k: abs(k - target)) if pool else len(text)
+        cuts.append(max(pos, prev))
     parts = [text[a:b].strip() for a, b in zip([0] + cuts, cuts + [len(text)])]
     return parts
 

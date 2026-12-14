@@ -66,9 +66,12 @@ def exe(name: str) -> str:
 
 
 def model_dir(name: str) -> Path:
-    """모델 폴더: 배포에 포함된 models/ 를 먼저, 없으면 쓰기 가능한 쪽."""
+    """모델 폴더: 프로그램 안에서 업데이트한 모델(쓰기 가능한 쪽, manifest 있음)을 먼저, 다음은 배포에 포함된 models/."""
+    w = MODELS_W / name
+    if MODELS_W != MODELS and (w / "manifest.json").exists():
+        return w
     p = MODELS / name
-    return p if p.exists() else MODELS_W / name
+    return p if p.exists() else w
 
 
 @contextmanager
