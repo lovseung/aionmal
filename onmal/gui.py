@@ -854,6 +854,8 @@ class Main(QMainWindow):
         tl.rangeChanged.connect(self.on_range)
         tl.audioOp.connect(self.on_audio_op)
         tl.toggleRequested.connect(self.player.toggle)
+        tl.scrubbing.connect(self.on_scrub)
+        tl.timingPreview.connect(self.on_timing_preview)
         self.player.mp.positionChanged.connect(lambda ms: tl.set_pos(ms / 1000, self.player.mp.duration() / 1000))
         self.pv_split = QSplitter(Qt.Vertical)
         self.pv_split.addWidget(self.player)
@@ -1280,9 +1282,9 @@ class Main(QMainWindow):
             elif c == C_SPK:
                 s["spk"] = v.strip().upper()[:3]
             elif c == C_TXT:
-                s["text"] = v
+                s["text"] = subtitle.tidy(v)
             elif c == C_TR:
-                s["tr"] = v
+                s["tr"] = subtitle.tidy(v)
                 s["tr_flag"] = ""
             else:
                 return
@@ -1325,6 +1327,30 @@ class Main(QMainWindow):
             s["edited"] = True
         if 0 <= r < len(self.segs()) and self.apply(fn, f"{r + 1}번 {'시작' if col == 1 else '끝'} 시각", r):
             self.log(f"{r + 1}번 줄 {'시작' if col == 1 else '끝'}을 {ts(t)} 로 고쳤습니다.")
+
+    def on_timing_preview(self, r: int, a: float, b: float):
+        """타임라인에서 끄는 동안 표의 시작·끝 칸을 실시간으로 보여 준다(자료는 놓을 때 한 번 바뀜 → 되돌리기 1단계)."""
+        if not (0 <= r < self.table.rowCount()):
+            return
+        self.filling = True
+        try:
+            for c, v in ((C_ST, a), (C_EN, b)):
+                it = self.table.item(r, c)
+                if it:
+                    it.setText(ts(v))
+        finally:
+            self.filling = False
+
+    def on_scrub(self, on: bool):
+        """파형을 끄는 동안은 재생을 잠시 멈춰 영상·위치선이 마우스와 같이 움직이게 하고, 놓으면 재생 중이었을 때만 이어 재생."""
+        mp = self.player.mp
+        if on:
+            self.scrub_resume = mp.playbackState() == type(mp).PlaybackState.PlayingState
+            if self.scrub_resume:
+                mp.pause()
+        elif getattr(self, "scrub_resume", False):
+            self.scrub_resume = False
+            mp.play()
 
     def on_timeline_timing(self, r: int, a: float, b: float):
         def fn(segs, _d):

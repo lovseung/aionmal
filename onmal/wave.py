@@ -2,7 +2,7 @@
 
 파형: FFmpeg 로 8kHz 모노를 받아 10ms 마다 최소·최대 값 쌍을 만든다(BBC audiowaveform 과 같은 방식). 2시간 영상도 약 3MB,
 cache/wave 에 저장해 두 번째부터는 바로 뜬다. 확대·축소는 화면 폭에 맞춰 그 쌍들을 다시 묶어 그린다.
-조작: 빈 곳 클릭 = 그 위치로 이동 · 빈 곳 끌기 = 구간 선택(반복 재생·오디오 편집) · 자막 상자 양 끝 끌기 = 길이 · 가운데 끌기 = 위치
+조작: 파형 클릭 = 그 위치로 이동 · 파형 끌기 = 영상과 함께 좌우 탐색 · Shift+끌기(또는 자막 띠 빈 곳 끌기) = 구간 선택(반복 재생·오디오 편집) · 자막 상자 양 끝 끌기 = 길이 · 가운데 끌기 = 위치
 · Ctrl+휠 = 확대/축소 · 휠 = 앞뒤 이동 · Space = 재생/멈춤. 원본 파일은 읽기만 한다.
 """
 from __future__ import annotations
@@ -93,6 +93,8 @@ class Timeline(QWidget):
     rangeChanged = Signal(float, float)                # 고른 구간(없으면 -1, -1)
     audioOp = Signal(str, float, float)                # (편집 종류, 시작, 끝) — 메뉴에서 고름
     toggleRequested = Signal()
+    timingPreview = Signal(int, float, float)          # 끄는 동안 (줄, 시작, 끝) — 표 시각 칸 실시간 표시용
+    scrubbing = Signal(bool)                           # 파형을 끌어 탐색 시작(True)·끝(False)
 
     def __init__(self):
         super().__init__()
@@ -108,10 +110,11 @@ class Timeline(QWidget):
         self.dur = 0.0
         self.t0, self.span = 0.0, 20.0
         self.range = (-1.0, -1.0)
-        self.drag = None             # ("seek"|"range"|"move"|"start"|"end", 줄, 잡은 시각, 원래 시작, 원래 끝)
+        self.drag = None             # ("scrub"|"range"|"move"|"start"|"end", 줄, 잡은 시각, 원래 시작, 원래 끝)
         self.preview = None          # 끄는 중인 (줄, 시작, 끝)
         self.loader = None
         self.follow = True
+        self._box_live = False
 
     # ---------- 자료 ----------
     def load(self, path: str | None):
@@ -142,7 +145,10 @@ class Timeline(QWidget):
         self.update()
 
     def set_pos(self, sec: float, dur: float):
-        self.pos, self.dur = sec, max(dur, len(self.peaks) / RATE)
+        self.dur = max(dur, len(self.peaks) / RATE)
+        if self.drag and self.drag[0] != "range":
+            return                   # 끄는 동안 위치선은 마우스가 정한다(늦게 오는 재생 위치 알림으로 튀지 않게)
+        self.pos = sec
         if self.follow and self.drag is None and not (self.t0 <= sec <= self.t0 + self.span):
             self.t0 = max(0.0, sec - self.span * 0.1)
         self.update()
@@ -222,13 +228,16 @@ class Timeline(QWidget):
         # 자막 상자
         top, bh = h * 0.64, h * 0.32
         p.setFont(QFont("Malgun Gothic", 8))
+        tm = [(s["start"], s["end"]) for s in self.segs]
+        if self.preview and 0 <= self.preview[0] < len(tm):
+            tm[self.preview[0]] = (self.preview[1], self.preview[2])   # 끄는 중인 시각으로 이웃 상자의 겹침도 같이 표시
         for i, s in enumerate(self.segs):
-            st, en = (self.preview[1], self.preview[2]) if self.preview and self.preview[0] == i else (s["start"], s["end"])
+            st, en = tm[i]
             x0, x1 = self.x_of(st), self.x_of(en)
             if x1 < 0 or x0 > w:
                 continue
-            prev_end = self.segs[i - 1]["end"] if i > 0 else -1
-            nxt_start = self.segs[i + 1]["start"] if i + 1 < len(self.segs) else 1e12
+            prev_end = tm[i - 1][1] if i > 0 else -1
+            nxt_start = tm[i + 1][0] if i + 1 < len(tm) else 1e12
             bad = st < prev_end or en > nxt_start or en <= st
             col = QColor("#8A2E2E") if bad else QColor("#3A3F50")
             if i == self.sel_row:
@@ -262,17 +271,38 @@ class Timeline(QWidget):
             s = self.segs[i]
             self.drag = (kind, i, t, s["start"], s["end"])
             self.rowClicked.emit(i)
+        elif e.modifiers() & Qt.ShiftModifier or y >= self.height() * 0.62:
+            self.drag = ("range", -1, t, t, t)               # Shift+끌기 또는 자막 띠의 빈 곳 = 구간 선택
         else:
-            self.drag = ("range", -1, t, t, t)
+            self.drag = ("scrub", -1, t, t, t)               # 파형 클릭·끌기 = 영상과 함께 탐색
+            self.scrubbing.emit(True)
+            self._scrub_to(x)
+
+    def _scrub_to(self, x: float):
+        """마우스 x 의 시각으로 위치선과 영상을 함께 옮긴다. 창 끝을 넘어 끌면 화면이 따라 넘어간다(확대·스크롤 상태 유지)."""
+        w = max(self.width(), 1)
+        if x < 0:
+            self.t0 = max(0.0, self.t0 + x / w * self.span)
+        elif x > w:
+            self.t0 = min(max(self.dur - self.span, 0.0), self.t0 + (x - w) / w * self.span)
+        t = min(self.t_of(min(max(x, 0.0), w)), self.dur) if self.dur > 0 else self.t_of(min(max(x, 0.0), w))
+        self.pos = t
+        self.seekRequested.emit(t)
+        self.update()
 
     def mouseMoveEvent(self, e):
         x, y = e.position().x(), e.position().y()
         t = self.t_of(x)
         if self.drag is None:
             hit = self.hit(x, y)
-            self.setCursor(Qt.SizeHorCursor if hit and hit[1] != "move" else Qt.OpenHandCursor if hit else Qt.IBeamCursor)
+            self.setCursor(Qt.SizeHorCursor if hit and hit[1] != "move" else Qt.OpenHandCursor if hit
+                           else Qt.IBeamCursor if (e.modifiers() & Qt.ShiftModifier or y >= self.height() * 0.62) else Qt.PointingHandCursor)
             return
         kind, i, t_grab, a, b = self.drag
+        if kind == "scrub":
+            self._scrub_to(x)
+            QToolTip.showText(e.globalPosition().toPoint(), hhmmss(self.pos), self)
+            return
         if kind == "range":
             if abs(self.x_of(t) - self.x_of(t_grab)) > 3:
                 self.range = (min(t, t_grab), max(t, t_grab))
@@ -287,6 +317,12 @@ class Timeline(QWidget):
         elif kind == "end":
             nb = max(b + d, a + 0.1)
         self.preview = (i, round(na, 3), round(nb, 3))
+        if not self._box_live:                       # 실제로 움직이기 시작할 때 한 번: 재생 중이면 잠시 멈춤
+            self._box_live = True
+            self.scrubbing.emit(True)
+        self.pos = nb if kind == "end" else na       # 영상은 조절하는 쪽 시각을 보여 준다(시작·이동 = 시작, 끝 = 끝)
+        self.seekRequested.emit(self.pos)
+        self.timingPreview.emit(i, *self.preview[1:])
         prev_end = self.segs[i - 1]["end"] if i > 0 else None
         nxt = self.segs[i + 1]["start"] if i + 1 < len(self.segs) else None
         warn = (" · 앞 줄과 겹침" if prev_end is not None and na < prev_end else "") + (" · 다음 줄과 겹침" if nxt is not None and nb > nxt else "")
@@ -297,7 +333,16 @@ class Timeline(QWidget):
         if self.drag is None:
             return
         kind, i, t_grab, a, b = self.drag
+        if kind == "scrub":
+            self._scrub_to(e.position().x())                 # 놓은 자리로 한 번 더 맞춘 뒤 끝냄
+            self.drag = None
+            self.scrubbing.emit(False)
+            self.update()
+            return
         self.drag = None
+        if self._box_live:
+            self._box_live = False
+            self.scrubbing.emit(False)
         if kind == "range":
             if self.range[0] >= 0 and self.range[1] - self.range[0] > 0.05 and abs(self.x_of(self.range[1]) - self.x_of(self.range[0])) > 3:
                 self.rangeChanged.emit(*self.range)
@@ -357,7 +402,7 @@ class Timeline(QWidget):
             act.setEnabled(has or op == "loop_off")
         if not has:
             m.addSeparator()
-            m.addAction("(빈 곳을 끌어 구간을 먼저 고르세요)").setEnabled(False)
+            m.addAction("(Shift+끌기로 구간을 먼저 고르세요)").setEnabled(False)
         m.exec(gpos)
 
 
@@ -375,7 +420,8 @@ class WavePanel(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         self.tl = Timeline()
-        self.tl.setToolTip("<b>파형 · 자막 타임라인</b><br>빈 곳 클릭: 그 위치로 이동 · 빈 곳 끌기: 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
+        self.tl.setToolTip("<b>파형 · 자막 타임라인</b><br>파형 클릭: 그 위치로 이동 · 파형을 누른 채 좌우로 끌기: 영상과 함께 탐색<br>"
+                           "Shift+끌기(또는 아래 자막 띠의 빈 곳 끌기): 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
                            "자막 상자 끝 끌기: 시작·끝 조절 · 가운데 끌기: 위치 옮기기 · 빨간 상자: 앞뒤 줄과 겹침<br>"
                            "Ctrl+휠: 확대/축소 · 휠: 앞뒤로 · Space: 재생/멈춤 · Esc: 구간 선택 지우기")
         v.addWidget(self.tl, 1)
