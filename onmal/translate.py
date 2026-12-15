@@ -12,7 +12,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import paths
+from . import glossary, paths
 
 LLAMA = paths.BIN / "llama" / "llama-server.exe"
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -67,13 +67,15 @@ DEFAULT_OPTS = {"intensity": "boost", "polish": True, "no_period": True, "style"
 REFUSAL = re.compile(r"(I can(no|')t|I'm sorry|I am sorry|As an AI|죄송|번역할 수 없|抱歉|我不能|申し訳|できません)", re.I)
 
 
-def glossary_hits(text: str, glossary: list, target: str = "") -> list[tuple[str, str]]:
+def glossary_hits(text: str, glossary: list, target: str = "", src: str = "") -> list[tuple[str, str]]:
     """원문에 실제로 나오는 용어만 고른다(대소문자 무시). 안 나오는 용어까지 넣으면 모델이 엉뚱하게 끼워 넣는다.
-    항목 = [원문, 번역, 번역 언어('' = 모든 언어), 메모]. 라틴 문자 용어는 단어 경계로만 찾는다(cock ≠ cocktail)."""
+    항목 = [원문, 번역, 번역 언어('' = 모든 언어), 메모, 원문 언어('' = 모든 언어)]. 라틴 문자 용어는 단어 경계로만 찾는다(cock ≠ cocktail).
+    원문 언어를 알면 그 언어 용어만 쓴다(프랑스어 bite ≠ 영어 bite)."""
     low, out = text.lower(), []
     for a, b, *rest in glossary:
         lang = (rest[0] if rest else "") or ""
-        if not (a and b) or (lang and target and lang != target):
+        s_lang = (rest[2] if len(rest) > 2 else "") or ""
+        if not (a and b) or (lang and target and lang != target) or (s_lang and src and s_lang != src):
             continue
         a_low = a.lower()
         if a_low.isascii():
@@ -96,9 +98,9 @@ def build_prompt(text: str, target: str, context: list[str], opts: dict | None =
     if o["style"].strip():
         tasks.append("Style: " + o["style"].strip())
     tasks += [ln.strip() for ln in o["instructions"].splitlines() if ln.strip()]
-    hits = glossary_hits(text, o["glossary"], target) if o["use_glossary"] else []
+    hits = glossary_hits(text, o["glossary"], target, o.get("src", "")) if o["use_glossary"] else []
     if hits:
-        tasks.append("Reference the following translations:\n" + "\n".join(f"{a} translates to {b}" for a, b in hits))
+        tasks.append("Reference the following translations:\n" + "\n".join(f"{a} translates to {glossary.alts(b)[0]}" for a, b in hits))
     if o["no_period"]:
         tasks.append(NO_PERIOD)
     tasks.append(ONLY_OUTPUT.format(tgt=tgt))
@@ -119,7 +121,7 @@ def strip_period(line: str) -> str:
     return _PERIOD.sub("", line).rstrip()
 
 
-def check(src: str, out: str, glossary: list | None = None, target: str = "") -> str:
+def check(src: str, out: str, gloss: list | None = None, target: str = "", src_lang: str = "") -> str:
     """번역이 의심스러우면 이유 문자열, 아니면 ''. 고치지는 않는다(사용자가 GUI 에서 확인)."""
     if not out.strip():
         return "빈 번역"
@@ -127,7 +129,7 @@ def check(src: str, out: str, glossary: list | None = None, target: str = "") ->
         return "거부·사과 문구"
     if "*" in out and "*" not in src:
         return "별표 가림"
-    miss = [a for a, b in glossary_hits(src, glossary or [], target) if b not in out]
+    miss = [a for a, b in glossary_hits(src, gloss or [], target, src_lang) if not any(x in out for x in glossary.alts(b))]
     if miss:
         return "용어집 미적용: " + ", ".join(miss[:3])
     return ""
@@ -276,8 +278,8 @@ def translate_segments(server: LlamaServer, segs: list[dict], target: str, conte
         src = ("" if lang in NOSPACE else " ").join(lines)
         ctx = [x["text"] for x in segs[max(0, g[0] - context_lines):g[0]] if x.get("text")]
         o = {**DEFAULT_OPTS, **(opts or {})}
-        out = server.chat(build_prompt(src, target, ctx, o)) if src else ""
-        flag = check(src, out, o["glossary"] if o["use_glossary"] else None, target) if src else ""
+        out = server.chat(build_prompt(src, target, ctx, {**o, "src": lang})) if src else ""
+        flag = check(src, out, o["glossary"] if o["use_glossary"] else None, target, lang) if src else ""
         for i, part in zip(g, split_proportional(out, [len(t) for t in lines], target in NOSPACE)):
             segs[i]["tr"], segs[i]["tr_flag"] = (strip_period(part) if o["no_period"] else part), flag
         if progress:
