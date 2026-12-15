@@ -55,7 +55,7 @@ def run(label, args):
 results = {}
 sys.path.insert(0, str(dist))
 from onmal import models as _models  # noqa: E402  배포본에 실제로 들어 있는 모델을 모두 점검(기본 묶음·전부 포함 공통)
-from_key = [k for k, m in _models.CATALOG.items() if (dist / "models" / m["dir"] / m["check"]).exists()]
+from_key = [] if os.environ.get("ONMAL_E2E_ONLY") == "1" else [k for k, m in _models.CATALOG.items() if (dist / "models" / m["dir"] / m["check"]).exists()]   # 1 이면 모델 점검을 건너뛰고 처음부터 끝까지만
 print("점검할 모델:", from_key)
 for key in from_key:
     jf = out / f"selftest_{key}.json"
