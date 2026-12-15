@@ -1,0 +1,401 @@
+"""재생 화면 아래 오디오 파형 + 자막 타임라인.
+
+파형: FFmpeg 로 8kHz 모노를 받아 10ms 마다 최소·최대 값 쌍을 만든다(BBC audiowaveform 과 같은 방식). 2시간 영상도 약 3MB,
+cache/wave 에 저장해 두 번째부터는 바로 뜬다. 확대·축소는 화면 폭에 맞춰 그 쌍들을 다시 묶어 그린다.
+조작: 빈 곳 클릭 = 그 위치로 이동 · 빈 곳 끌기 = 구간 선택(반복 재생·오디오 편집) · 자막 상자 양 끝 끌기 = 길이 · 가운데 끌기 = 위치
+· Ctrl+휠 = 확대/축소 · 휠 = 앞뒤 이동 · Space = 재생/멈춤. 원본 파일은 읽기만 한다.
+"""
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import QMenu, QScrollBar, QToolTip, QVBoxLayout, QWidget
+
+from . import media, paths
+
+RATE = 100            # 초당 봉우리 쌍 개수(10ms)
+EDGE = 6              # 자막 상자 끝을 잡는 폭(픽셀)
+
+
+def peaks_file(path: str) -> Path:
+    st = Path(path).stat()
+    key = f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}".lower().encode("utf-8")
+    return paths.CACHE / "wave" / (hashlib.sha1(key).hexdigest()[:16] + ".npy")
+
+
+def compute_peaks(path: str, track: int = 0) -> np.ndarray:
+    """(N, 2) int16 [최소, 최대]. 오디오가 없으면 빈 배열."""
+    out = peaks_file(path)
+    if out.exists():
+        return np.load(out)
+    p = subprocess.Popen([media.FFMPEG, "-nostdin", "-v", "error", "-i", path, "-map", f"0:a:{track}", "-vn", "-ac", "1",
+                          "-ar", "8000", "-f", "s16le", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         creationflags=media.NOWIN)
+    step = 8000 // RATE
+    chunks, rest = [], b""
+    while True:                                          # 한 번에 다 읽지 않고 조금씩(2시간 = 115MB 를 메모리에 올리지 않음)
+        buf = p.stdout.read(1 << 20)
+        if not buf:
+            break
+        buf = rest + buf
+        n = len(buf) // (2 * step) * (2 * step)
+        a = np.frombuffer(buf[:n], dtype=np.int16).reshape(-1, step)
+        chunks.append(np.stack([a.min(1), a.max(1)], 1))
+        rest = buf[n:]
+    p.wait()
+    pk = np.concatenate(chunks) if chunks else np.zeros((0, 2), np.int16)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.save(out, pk)
+    return pk
+
+
+class PeakLoader(QThread):
+    done = Signal(str, object)
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = path
+
+    def run(self):
+        try:
+            self.done.emit(self.path, compute_peaks(self.path))
+        except Exception:  # noqa: BLE001 — 파형이 없어도 편집은 된다
+            self.done.emit(self.path, np.zeros((0, 2), np.int16))
+
+
+def gain_curve(ops: list[dict], t: np.ndarray) -> np.ndarray:
+    """오디오 편집 목록(음량·무음·페이드)을 시각 t 에서의 배율로. 화면 표시와 내보내기가 같은 규칙을 쓴다."""
+    g = np.ones_like(t, dtype=np.float32)
+    for o in ops:
+        a, b = o["start"], o["end"]
+        m = (t >= a) & (t < b)
+        if o["op"] == "gain":
+            g[m] *= 10 ** (o.get("db", 0) / 20)
+        elif o["op"] == "mute":
+            g[m] = 0
+        elif o["op"] == "fade_in":
+            g[m] *= (t[m] - a) / max(b - a, 1e-3)
+        elif o["op"] == "fade_out":
+            g[m] *= (b - t[m]) / max(b - a, 1e-3)
+    return g
+
+
+class Timeline(QWidget):
+    seekRequested = Signal(float)
+    rowClicked = Signal(int)
+    rowDoubleClicked = Signal(int)
+    timingChanged = Signal(int, float, float)          # (줄, 새 시작, 새 끝) — 마우스를 놓을 때 한 번
+    rangeChanged = Signal(float, float)                # 고른 구간(없으면 -1, -1)
+    audioOp = Signal(str, float, float)                # (편집 종류, 시작, 끝) — 메뉴에서 고름
+    toggleRequested = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(90)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.peaks = np.zeros((0, 2), np.int16)
+        self.path = ""
+        self.segs: list[dict] = []
+        self.ops: list[dict] = []
+        self.sel_row = -1
+        self.pos = 0.0               # 재생 위치(초)
+        self.dur = 0.0
+        self.t0, self.span = 0.0, 20.0
+        self.range = (-1.0, -1.0)
+        self.drag = None             # ("seek"|"range"|"move"|"start"|"end", 줄, 잡은 시각, 원래 시작, 원래 끝)
+        self.preview = None          # 끄는 중인 (줄, 시작, 끝)
+        self.loader = None
+        self.follow = True
+
+    # ---------- 자료 ----------
+    def load(self, path: str | None):
+        self.path, self.peaks, self.range = path or "", np.zeros((0, 2), np.int16), (-1.0, -1.0)
+        self.t0 = 0.0
+        if path:
+            self.loader = PeakLoader(path)
+            self.loader.done.connect(self._loaded)
+            self.loader.start()
+        self.update()
+
+    def _loaded(self, path: str, pk):
+        if path == self.path:
+            self.peaks = pk
+            self.dur = max(self.dur, len(pk) / RATE)
+            self.update()
+
+    def set_segments(self, segs: list[dict], ops: list[dict] | None = None):
+        self.segs, self.ops = segs or [], ops or []
+        self.update()
+
+    def set_row(self, r: int):
+        self.sel_row = r
+        if 0 <= r < len(self.segs):
+            s = self.segs[r]
+            if not (self.t0 <= s["start"] and s["end"] <= self.t0 + self.span):
+                self.t0 = max(0.0, s["start"] - self.span * 0.2)
+        self.update()
+
+    def set_pos(self, sec: float, dur: float):
+        self.pos, self.dur = sec, max(dur, len(self.peaks) / RATE)
+        if self.follow and self.drag is None and not (self.t0 <= sec <= self.t0 + self.span):
+            self.t0 = max(0.0, sec - self.span * 0.1)
+        self.update()
+
+    # ---------- 좌표 ----------
+    def x_of(self, t: float) -> float:
+        return (t - self.t0) / self.span * self.width()
+
+    def t_of(self, x: float) -> float:
+        return max(0.0, self.t0 + x / max(self.width(), 1) * self.span)
+
+    def hit(self, x: float, y: float):
+        """(줄, 'start'|'end'|'move') 또는 None. 자막 상자는 아래쪽 띠에 있다."""
+        if y < self.height() * 0.62:
+            return None
+        for i, s in enumerate(self.segs):
+            xa, xb = self.x_of(s["start"]), self.x_of(s["end"])
+            if xa - EDGE <= x <= xb + EDGE:
+                if abs(x - xa) <= EDGE:
+                    return i, "start"
+                if abs(x - xb) <= EDGE:
+                    return i, "end"
+                if xa < x < xb:
+                    return i, "move"
+        return None
+
+    # ---------- 그리기 ----------
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), QColor("#101218"))
+        wave_h = h * 0.6
+        mid = wave_h / 2
+        # 고른 구간
+        if self.range[0] >= 0:
+            p.fillRect(QRectF(self.x_of(self.range[0]), 0, self.x_of(self.range[1]) - self.x_of(self.range[0]), h), QColor(255, 122, 69, 50))
+        # 파형
+        if len(self.peaks):
+            a = int(self.t0 * RATE)
+            b = min(len(self.peaks), int((self.t0 + self.span) * RATE) + 1)
+            if b > a:
+                seg = self.peaks[a:b].astype(np.float32) / 32768
+                per = max(1, int(np.ceil(len(seg) / max(w, 1))))
+                n = len(seg) // per * per
+                if n:
+                    mn = seg[:n, 0].reshape(-1, per).min(1)
+                    mx = seg[:n, 1].reshape(-1, per).max(1)
+                    tt = self.t0 + (np.arange(len(mn)) * per + a - self.t0 * RATE) / RATE
+                    if self.ops:
+                        g = gain_curve(self.ops, tt)
+                        mn, mx = mn * g, mx * g
+                    p.setPen(QPen(QColor("#3FA36B"), 1))
+                    xs = (np.arange(len(mn)) * per) / max(len(seg), 1) * (b - a) / RATE / self.span * w
+                    for x, lo, hi in zip(xs, mn, mx):
+                        p.drawLine(QPointF(x, mid - hi * mid * 0.95), QPointF(x, mid - lo * mid * 0.95))
+        else:
+            p.setPen(QColor("#555A66"))
+            p.drawText(QRectF(0, 0, w, wave_h), Qt.AlignCenter, "파형을 만드는 중…" if self.path and self.loader and self.loader.isRunning()
+                       else "파형 없음" if self.path else "파일을 고르면 파형이 나옵니다")
+        # 오디오 편집 표시
+        for o in self.ops:
+            x0, x1 = self.x_of(o["start"]), self.x_of(o["end"])
+            if x1 < 0 or x0 > w:
+                continue
+            p.fillRect(QRectF(x0, 0, x1 - x0, 4), QColor({"mute": "#E06A60", "gain": "#F5C400"}.get(o["op"], "#6AA0E0")))
+        # 눈금
+        p.setPen(QColor("#555A66"))
+        p.setFont(QFont("Consolas", 8))
+        step = next(s for s in (0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800) if self.span / s <= 12)
+        t = (self.t0 // step) * step
+        while t <= self.t0 + self.span:
+            x = self.x_of(t)
+            p.drawLine(QPointF(x, wave_h - 4), QPointF(x, wave_h))
+            m, s = divmod(t, 60)
+            p.drawText(QPointF(x + 2, wave_h - 4), f"{int(m // 60)}:{int(m % 60):02d}:{s:04.1f}" if step < 1 else f"{int(m // 60)}:{int(m % 60):02d}:{int(s):02d}")
+            t += step
+        # 자막 상자
+        top, bh = h * 0.64, h * 0.32
+        p.setFont(QFont("Malgun Gothic", 8))
+        for i, s in enumerate(self.segs):
+            st, en = (self.preview[1], self.preview[2]) if self.preview and self.preview[0] == i else (s["start"], s["end"])
+            x0, x1 = self.x_of(st), self.x_of(en)
+            if x1 < 0 or x0 > w:
+                continue
+            prev_end = self.segs[i - 1]["end"] if i > 0 else -1
+            nxt_start = self.segs[i + 1]["start"] if i + 1 < len(self.segs) else 1e12
+            bad = st < prev_end or en > nxt_start or en <= st
+            col = QColor("#8A2E2E") if bad else QColor("#3A3F50")
+            if i == self.sel_row:
+                col = QColor("#B5532E") if not bad else QColor("#C03A3A")
+            r = QRectF(x0, top, max(x1 - x0, 2), bh)
+            p.fillRect(r, col)
+            p.setPen(QColor("#FF7A45") if i == self.sel_row else QColor("#5A6070"))
+            p.drawRect(r)
+            p.setPen(QColor("#E6E8EE"))
+            txt = (s.get("tr") or s.get("text") or "").replace("\n", " / ")
+            p.drawText(r.adjusted(3, 1, -2, 0), Qt.AlignLeft | Qt.AlignTop | Qt.TextSingleLine, f"{i + 1} {txt}")
+        # 재생 위치
+        x = self.x_of(self.pos)
+        p.setPen(QPen(QColor("#F5C400"), 1.5))
+        p.drawLine(QPointF(x, 0), QPointF(x, h))
+        p.end()
+
+    # ---------- 마우스·키 ----------
+    def mousePressEvent(self, e):
+        self.setFocus()
+        x, y = e.position().x(), e.position().y()
+        if e.button() == Qt.RightButton:
+            self._menu(e.globalPosition().toPoint(), self.t_of(x))
+            return
+        if e.button() != Qt.LeftButton:
+            return
+        hit = self.hit(x, y)
+        t = self.t_of(x)
+        if hit:
+            i, kind = hit
+            s = self.segs[i]
+            self.drag = (kind, i, t, s["start"], s["end"])
+            self.rowClicked.emit(i)
+        else:
+            self.drag = ("range", -1, t, t, t)
+
+    def mouseMoveEvent(self, e):
+        x, y = e.position().x(), e.position().y()
+        t = self.t_of(x)
+        if self.drag is None:
+            hit = self.hit(x, y)
+            self.setCursor(Qt.SizeHorCursor if hit and hit[1] != "move" else Qt.OpenHandCursor if hit else Qt.IBeamCursor)
+            return
+        kind, i, t_grab, a, b = self.drag
+        if kind == "range":
+            if abs(self.x_of(t) - self.x_of(t_grab)) > 3:
+                self.range = (min(t, t_grab), max(t, t_grab))
+            self.update()
+            return
+        d = t - t_grab
+        na, nb = a, b
+        if kind == "move":
+            na, nb = max(0.0, a + d), max(0.0, a + d) + (b - a)
+        elif kind == "start":
+            na = min(max(0.0, a + d), b - 0.1)
+        elif kind == "end":
+            nb = max(b + d, a + 0.1)
+        self.preview = (i, round(na, 3), round(nb, 3))
+        prev_end = self.segs[i - 1]["end"] if i > 0 else None
+        nxt = self.segs[i + 1]["start"] if i + 1 < len(self.segs) else None
+        warn = (" · 앞 줄과 겹침" if prev_end is not None and na < prev_end else "") + (" · 다음 줄과 겹침" if nxt is not None and nb > nxt else "")
+        QToolTip.showText(e.globalPosition().toPoint(), f"{i + 1}번  {hhmmss(na)} → {hhmmss(nb)}  ({nb - na:.2f}초){warn}", self)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag is None:
+            return
+        kind, i, t_grab, a, b = self.drag
+        self.drag = None
+        if kind == "range":
+            if self.range[0] >= 0 and self.range[1] - self.range[0] > 0.05 and abs(self.x_of(self.range[1]) - self.x_of(self.range[0])) > 3:
+                self.rangeChanged.emit(*self.range)
+            else:
+                self.range = (-1.0, -1.0)
+                self.rangeChanged.emit(-1.0, -1.0)
+                self.seekRequested.emit(self.t_of(e.position().x()))
+        elif self.preview and (self.preview[1], self.preview[2]) != (a, b):
+            _, na, nb = self.preview
+            self.preview = None
+            self.timingChanged.emit(i, na, nb)
+        self.preview = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        hit = self.hit(e.position().x(), e.position().y())
+        if hit:
+            self.rowDoubleClicked.emit(hit[0])
+
+    def wheelEvent(self, e):
+        k = e.angleDelta().y()
+        if e.modifiers() & Qt.ControlModifier:             # 마우스 위치를 중심으로 확대·축소
+            t = self.t_of(e.position().x())
+            self.span = min(max(self.span * (0.8 if k > 0 else 1.25), 1.0), max(self.dur, 30.0))
+            self.t0 = max(0.0, t - e.position().x() / max(self.width(), 1) * self.span)
+        else:
+            self.t0 = max(0.0, self.t0 - (k / 120) * self.span * 0.2)
+        self.follow = False
+        QTimer.singleShot(4000, lambda: setattr(self, "follow", True))   # 손으로 옮긴 뒤 4초는 재생 위치를 따라가지 않음
+        self.update()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Space:
+            self.toggleRequested.emit()
+        elif e.key() == Qt.Key_Escape:
+            self.range = (-1.0, -1.0)
+            self.rangeChanged.emit(-1.0, -1.0)
+            self.update()
+        else:
+            super().keyPressEvent(e)
+
+    def _menu(self, gpos, t):
+        m = QMenu(self)
+        a, b = self.range
+        has = a >= 0
+        m.addAction("여기로 이동", lambda: self.seekRequested.emit(t))
+        m.addSeparator()
+        for text, op in (("고른 구간 반복 재생", "loop"), ("반복 재생 끄기", "loop_off"), (None, None),
+                         ("고른 구간 소리 +6dB", "gain+6"), ("고른 구간 소리 -6dB", "gain-6"), ("고른 구간 무음", "mute"),
+                         ("고른 구간 페이드 인", "fade_in"), ("고른 구간 페이드 아웃", "fade_out"),
+                         ("고른 구간 소리 편집 지우기", "clear"), (None, None),
+                         ("고른 구간 편집 결과 미리 듣기", "preview"), ("고른 구간을 새 자막 줄로", "newrow")):
+            if text is None:
+                m.addSeparator()
+                continue
+            act = m.addAction(text, lambda o=op: self.audioOp.emit(o, *self.range))
+            act.setEnabled(has or op == "loop_off")
+        if not has:
+            m.addSeparator()
+            m.addAction("(빈 곳을 끌어 구간을 먼저 고르세요)").setEnabled(False)
+        m.exec(gpos)
+
+
+def hhmmss(t: float) -> str:
+    m, s = divmod(max(t, 0), 60)
+    return f"{int(m // 60):02d}:{int(m % 60):02d}:{s:06.3f}"
+
+
+class WavePanel(QWidget):
+    """타임라인 + 가로 스크롤."""
+
+    def __init__(self):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        self.tl = Timeline()
+        self.tl.setToolTip("<b>파형 · 자막 타임라인</b><br>빈 곳 클릭: 그 위치로 이동 · 빈 곳 끌기: 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
+                           "자막 상자 끝 끌기: 시작·끝 조절 · 가운데 끌기: 위치 옮기기 · 빨간 상자: 앞뒤 줄과 겹침<br>"
+                           "Ctrl+휠: 확대/축소 · 휠: 앞뒤로 · Space: 재생/멈춤 · Esc: 구간 선택 지우기")
+        v.addWidget(self.tl, 1)
+        self.bar = QScrollBar(Qt.Horizontal)
+        self.bar.valueChanged.connect(self._scrolled)
+        v.addWidget(self.bar)
+        self.t = QTimer(self)
+        self.t.timeout.connect(self._sync_bar)
+        self.t.start(200)
+
+    def _scrolled(self, v: int):
+        if abs(v / 10 - self.tl.t0) > 0.05:
+            self.tl.t0 = v / 10
+            self.tl.follow = False
+            QTimer.singleShot(4000, lambda: setattr(self.tl, "follow", True))
+            self.tl.update()
+
+    def _sync_bar(self):
+        self.bar.blockSignals(True)
+        self.bar.setRange(0, int(max(self.tl.dur - self.tl.span, 0) * 10))
+        self.bar.setPageStep(int(self.tl.span * 10))
+        self.bar.setValue(int(self.tl.t0 * 10))
+        self.bar.blockSignals(False)

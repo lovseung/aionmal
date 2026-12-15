@@ -160,6 +160,7 @@ class Player(QWidget):
         self.segs: list[dict] = []
         self.row = -1
         self.path = ""
+        self.loop: tuple[float, float] | None = None   # 구간 반복 (시작, 끝) 초
         self.mode = settings.value("player/mode", "tr")
         self.size = int(settings.value("player/size", 26))
         self.mp = QMediaPlayer(self)
@@ -232,6 +233,8 @@ class Player(QWidget):
         self.lbl_t.setObjectName("ptime")
         self.lbl_d = QLabel(" / 00:00:00")
         self.lbl_d.setObjectName("ptimeTotal")
+        self.lbl_t.setMinimumWidth(self.lbl_t.fontMetrics().horizontalAdvance("00:00:00") + 4)    # 좁은 창에서 시각이 잘리지 않게
+        self.lbl_d.setMinimumWidth(self.lbl_d.fontMetrics().horizontalAdvance(" / 00:00:00") + 4)
         row.addWidget(self.lbl_t)
         row.addWidget(self.lbl_d)
         row.addSpacing(6)
@@ -389,6 +392,9 @@ class Player(QWidget):
         return (s.get(self.mode) or "").strip() or ((s.get("text") or "").strip() if self.mode == "tr" else "")
 
     def on_pos(self, ms: int):
+        if self.loop and ms >= self.loop[1] * 1000 and self.mp.playbackState() == QMediaPlayer.PlayingState:
+            self.mp.setPosition(int(self.loop[0] * 1000))
+            return
         if not self.seek.isSliderDown():
             self.seek.setValue(ms)
         self.lbl_t.setText(hms(ms))

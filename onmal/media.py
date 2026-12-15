@@ -54,3 +54,72 @@ def extract_wav(src: str, dst: Path, track: int = 0) -> Path:
     if r.returncode != 0 or not dst.exists():
         raise RuntimeError("음성 추출 실패(ffmpeg): " + r.stderr.decode("utf-8", "ignore")[:300])
     return dst
+
+
+# ---------- 오디오 편집(비파괴): 원본은 읽기만 하고 결과는 항상 새 파일 ----------
+def audio_filter(ops: list[dict]) -> str:
+    """편집 목록 → FFmpeg -af 문자열. 화면 파형(wave.gain_curve)과 같은 규칙. 편집이 없으면 ''."""
+    fs = []
+    for o in ops:
+        a, b = float(o["start"]), float(o["end"])
+        en = f"enable='between(t,{a:.3f},{b:.3f})'"
+        if o["op"] == "gain":
+            fs.append(f"volume=volume={10 ** (o.get('db', 0) / 20):.4f}:{en}")
+        elif o["op"] == "mute":
+            fs.append(f"volume=volume=0:{en}")
+        elif o["op"] == "fade_in":
+            fs.append(f"volume=volume='(t-{a:.3f})/{max(b - a, 1e-3):.3f}':eval=frame:{en}")
+        elif o["op"] == "fade_out":
+            fs.append(f"volume=volume='({b:.3f}-t)/{max(b - a, 1e-3):.3f}':eval=frame:{en}")
+    return ",".join(fs)
+
+
+def free_name(p: Path) -> Path:
+    """같은 이름이 있으면 (2), (3)… 을 붙인다(덮어쓰지 않음)."""
+    p, n = Path(p), 2
+    out = p
+    while out.exists():
+        out = p.with_name(f"{p.stem} ({n}){p.suffix}")
+        n += 1
+    return out
+
+
+def render_audio(src: str, ops: list[dict], dst: Path, start: float | None = None, end: float | None = None, track: int = 0) -> Path:
+    """편집을 반영한 wav(48kHz, 원본 채널). start/end 를 주면 그 구간만(미리 듣기용, -copyts 로 원래 시각 유지)."""
+    if Path(dst).resolve() == Path(src).resolve():
+        raise RuntimeError("원본 파일에는 쓸 수 없습니다.")
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
+    cmd = [FFMPEG, "-nostdin", "-y", "-v", "error"]
+    if start is not None:
+        cmd += ["-ss", f"{max(start, 0):.3f}", "-to", f"{end:.3f}", "-copyts"]
+    cmd += ["-i", src, "-map", f"0:a:{track}", "-vn", "-ar", "48000"]          # 채널 수는 원본 그대로(모노→스테레오 변환 시 -3dB 줄어듦)
+    af = audio_filter(ops)
+    if af:
+        cmd += ["-af", af]
+    cmd += ["-c:a", "pcm_s16le", str(dst)]
+    r = subprocess.run(cmd, capture_output=True, creationflags=NOWIN)
+    if r.returncode != 0 or not Path(dst).exists():
+        raise RuntimeError("오디오 만들기 실패(ffmpeg): " + r.stderr.decode("utf-8", "ignore")[:300])
+    return Path(dst)
+
+
+def remux_with_audio(src: str, ops: list[dict], dst: Path, new_audio: str | None = None, offset: float = 0.0) -> Path:
+    """영상은 다시 인코딩하지 않고 복사, 소리만 바꾼 새 파일. new_audio 를 주면 그 파일 소리로 교체(offset 초 만큼 늦게 시작)."""
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
+    dst = free_name(Path(dst))
+    if dst.resolve() == Path(src).resolve():
+        raise RuntimeError("원본 파일에는 쓸 수 없습니다.")
+    cmd = [FFMPEG, "-nostdin", "-v", "error", "-i", src]
+    if new_audio:
+        cmd += ["-itsoffset", f"{offset:.3f}", "-i", new_audio, "-map", "0:v?", "-map", "1:a:0"]
+    else:
+        cmd += ["-map", "0:v?", "-map", "0:a:0"]
+    af = audio_filter(ops)
+    if af:
+        cmd += ["-af", af]
+    cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-shortest" if new_audio else "-sn", str(dst)]
+    r = subprocess.run(cmd, capture_output=True, creationflags=NOWIN)
+    if r.returncode != 0 or not dst.exists():
+        dst.unlink(missing_ok=True)
+        raise RuntimeError("영상 만들기 실패(ffmpeg): " + r.stderr.decode("utf-8", "ignore")[:300])
+    return dst

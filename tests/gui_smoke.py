@@ -8,12 +8,15 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QPushButton  #
 
 app = QApplication(sys.argv)
 QApplication.setStyle("Fusion")
-from onmal.gui import Main, ModelDialog  # noqa: E402
+from onmal.gui import C_TXT, Main, ModelDialog  # noqa: E402
 
 out = Path(sys.argv[1])
 w = Main()
 w.resize(1400, 880)
 w.show()
+from onmal import edit, gui  # noqa: E402
+for f in (r"cache\uncensored_wav\ko01.wav", r"cache\uncensored_wav\en02.wav"):
+    edit.project_file(gui.PROJ, f).unlink(missing_ok=True)       # 지난 시험이 자동 저장한 편집 내용 지우기
 w.add_files([r"cache\uncensored_wav\ko01.wav", r"cache\uncensored_wav\en02.wav"])
 p = w.cur
 assert p and w.b_asr.isEnabled() and not w.b_mt.isEnabled() and not w.b_save.isEnabled(), "파일만 있을 때 버튼 상태"
@@ -27,7 +30,7 @@ w.fill_table()
 w.update_buttons()
 assert w.b_mt.isEnabled() and w.b_save.isEnabled()
 # 표에서 고치면 데이터에 반영되고 ✎ 표시
-w.table.item(0, 3).setText("아 씨발, 진짜 짜증나네!!")
+w.table.item(0, C_TXT).setText("아 씨발, 진짜 짜증나네!!")
 app.processEvents()
 assert w.files[p]["segments"][0]["text"] == "아 씨발, 진짜 짜증나네!!" and w.files[p]["segments"][0]["edited"]
 app.processEvents()

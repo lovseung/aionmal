@@ -9,18 +9,19 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QRect, QSettings, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap
+from PySide6.QtCore import QEvent, QProcess, QRect, QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap, QUndoGroup, QUndoStack
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+                               QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
+                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyledItemDelegate,
+                               QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import models, paths, prompt_ui, subtitle, update
+from . import edit, media, models, paths, prompt_ui, subtitle, update
 from .help import MODEL_HELP, HelpDialog
 from .player import Player
 from .skin import Canvas, SkinDialog
 from .skin import load_cfg as skin_cfg
+from .wave import WavePanel
 from .version import APP_NAME, AUTHOR, RELEASE_DATE, VERSION
 
 MEDIA_EXT = {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts", ".flv", ".mp3", ".wav", ".m4a", ".aac",
@@ -91,6 +92,11 @@ QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 7px; border
 QRadioButton::indicator:checked {{ background: {accent}; border-color: {accent}; }}
 QTextBrowser {{ background: {input}; border: 1px solid {line}; border-radius: 8px; }}
 QPushButton#pause {{ border: 1px solid #8A7A2A; color: #F5C400; }}
+QToolButton {{ background: {btn}; border: 1px solid {btnl}; border-radius: 6px; padding: 4px 8px; }}
+QToolButton:hover {{ background: {btnh}; }}
+QToolButton:disabled {{ color: #6B7080; }}
+QToolButton::menu-indicator {{ image: none; }}
+QLineEdit {{ background: {input}; border: 1px solid {btnl}; border-radius: 6px; padding: 4px 6px; }}
 QPushButton#pause:disabled {{ border-color: {btnl}; color: #6B7080; }}
 """
 
@@ -121,11 +127,66 @@ def ts(t: float) -> str:
 
 
 def parse_ts(s: str) -> float:
-    parts = [float(x) for x in s.replace(",", ".").split(":")]
+    """'1:02:03.5' · '02:03,500' · '75.2' → 초. 형식이 틀리면 ValueError."""
+    parts = [float(x) for x in s.strip().replace(",", ".").split(":")]
+    if not parts or len(parts) > 3 or any(p < 0 for p in parts):
+        raise ValueError(s)
     v = 0.0
     for p in parts:
         v = v * 60 + p
     return v
+
+
+C_NUM, C_ST, C_EN, C_SPK, C_TXT, C_TR, C_FLAG = range(7)       # 가운데 표 칸 번호
+PROJ = paths.CACHE / "projects"                                  # 자동 저장(원본 옆에 쓰지 않음)
+
+
+class LineEditor(QPlainTextEdit):
+    """표 글자 칸 편집기: Enter = 줄바꿈, Ctrl+Enter·Tab·다른 곳 클릭 = 확정, Esc = 취소.
+    편집 중에는 창 단축키(Ctrl+Enter 인식+번역, Space, Ctrl+Z 자막 되돌리기 등)를 가로채 글자 편집으로 쓴다."""
+    commit = Signal(QWidget)
+
+    def event(self, e):
+        if e.type() == QEvent.ShortcutOverride:
+            e.accept()                                  # 모든 단축키를 편집기가 먼저 받음(충돌 방지)
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier:
+            self.commit.emit(self)
+            return
+        super().keyPressEvent(e)
+
+
+class MultiLineDelegate(QStyledItemDelegate):
+    def createEditor(self, parent, option, index):
+        if index.column() not in (C_TXT, C_TR):
+            return super().createEditor(parent, option, index)
+        ed = LineEditor(parent)
+        ed.setTabChangesFocus(True)
+        ed.setStyleSheet("font-family: 'Malgun Gothic'; font-size: 13px;")
+        ed.commit.connect(lambda w: (self.commitData.emit(w), self.closeEditor.emit(w)))
+        return ed
+
+    def setEditorData(self, ed, index):
+        if isinstance(ed, LineEditor):
+            ed.setPlainText(index.data() or "")
+            ed.moveCursor(ed.textCursor().MoveOperation.End)
+        else:
+            super().setEditorData(ed, index)
+
+    def setModelData(self, ed, model, index):
+        if isinstance(ed, LineEditor):
+            model.setData(index, ed.toPlainText())
+        else:
+            super().setModelData(ed, model, index)
+
+    def updateEditorGeometry(self, ed, option, index):
+        r = option.rect
+        if isinstance(ed, LineEditor):
+            r.setHeight(max(r.height(), 64))            # 두세 줄이 보이게
+        ed.setGeometry(r)
 
 
 def fmt_dur(sec: float) -> str:
@@ -554,6 +615,15 @@ class Main(QMainWindow):
         self.queue: list[str] = []
         self.stage, self.stage_t0, self.job_t0 = "", 0.0, 0.0
         self.filling = False
+        self.undo = QUndoGroup(self)                 # 파일마다 되돌리기 기록 하나(QUndoStack), 지금 파일 것이 활성
+        self.stacks: dict[str, QUndoStack] = {}
+        self.dirty: set[str] = set()
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.timeout.connect(self.flush_saves)
+        self.hits: list[int] = []
+        self.job_before: dict | None = None
+        self.range = (-1.0, -1.0)
         self.out_dir = self.settings.value("job/out_dir", str(paths.DEFAULT_OUT))
         self._build()
         self.theme = "dark"
@@ -568,6 +638,9 @@ class Main(QMainWindow):
         s = self.settings.value("window/split3")
         if s:
             self.split.restoreState(s)
+        s = self.settings.value("window/split_pv")
+        if s:
+            self.pv_split.restoreState(s)
         QTimer.singleShot(0, self.ensure_on_screen)
         QGuiApplication.instance().screenRemoved.connect(lambda *_: QTimer.singleShot(300, self.ensure_on_screen))
         self.gpu_timer = QTimer(self)
@@ -726,31 +799,67 @@ class Main(QMainWindow):
         mid = QWidget()
         ml = QVBoxLayout(mid)
         ml.setContentsMargins(0, 0, 0, 0)
-        mc, mcl = card("③ 원문 · 번역", "칸을 두 번 누르면 고칠 수 있습니다 · ⚠ 확인 필요 · ✎ 직접 고침")
+        mc, mcl = card("③ 원문 · 번역", "두 번 눌러 고침(Enter 줄바꿈 · Ctrl+Enter 확정) · 오른쪽 클릭: 줄 추가·삭제·나누기·합치기 · ⚠ 확인 필요 · ✎ 직접 고침")
         self.lbl_info = QLabel("")
         self.lbl_info.setObjectName("hint")
-        mcl.addWidget(self.lbl_info)
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["#", "시작", "끝", "원문", "번역", "표시"])
+        top = QHBoxLayout()
+        top.addWidget(self.lbl_info, 1)
+        bar = self._edit_bar()
+        for b in (self.b_undo, self.b_redo, self.b_tools):
+            top.addWidget(b)
+        mcl.addLayout(top)
+        mcl.addLayout(bar)
+        self.results = QListWidget()
+        self.results.setMaximumHeight(130)
+        self.results.setVisible(False)
+        self.results.setToolTip("검색·검사 결과. 누르면 그 줄로 가서 재생 위치도 옮깁니다. 원문 | 번역 을 함께 보여 줍니다.")
+        self.results.currentRowChanged.connect(self.on_result)
+        mcl.addWidget(self.results)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["#", "시작", "끝", "화자", "원문", "번역", "표시"])
         self.table.verticalHeader().setVisible(False)
         self.table.setWordWrap(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)   # 글자 키·Space 로 편집이 시작되지 않게
+        self.table.setItemDelegate(MultiLineDelegate(self.table))
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.row_menu)
+        self.table.installEventFilter(self)
+        self.table.horizontalHeaderItem(C_SPK).setToolTip("<b>화자</b><br>A·B·C… 같은 글자. 비우면 ‘모름’(하이픈을 붙이지 않음).<br>"
+                                                         "화자 구분을 켜고 인식하면 자동으로 채워지고, 두 번 눌러 고칠 수 있습니다.")
+        self.table.horizontalHeaderItem(C_FLAG).setToolTip("확인할 점: 불확실·번역 의심·직접 고침(✎)·자막 기준 검사 결과(겹침, 너무 짧음/김, 줄 길이, 읽기 속도)")
         hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(3, QHeaderView.Stretch)
-        hh.setSectionResizeMode(4, QHeaderView.Stretch)
-        for c, w in ((0, 40), (1, 92), (2, 92), (5, 104)):
+        hh.setSectionResizeMode(C_TXT, QHeaderView.Stretch)
+        hh.setSectionResizeMode(C_TR, QHeaderView.Stretch)
+        for c, w in ((C_NUM, 40), (C_ST, 92), (C_EN, 92), (C_SPK, 44), (C_FLAG, 120)):
             self.table.setColumnWidth(c, w)
         self.table.itemChanged.connect(self.on_edit)
         self.table.cellClicked.connect(self.on_row_click)
         mcl.addWidget(self.table, 1)
         ml.addWidget(mc)
         self.split.addWidget(mid)
-        pc_, pcl = card("④ 재생", "줄을 누르면 그 대사부터 재생 · Space 재생/멈춤")
+        pc_, pcl = card("④ 재생", "줄을 누르면 그 대사부터 재생 · Space 재생/멈춤 · 아래 파형에서 시간 조절")
         self.player = Player(self.settings)
         self.player.rowChanged.connect(self.on_play_row)
         self.player.setStartHere.connect(lambda r, t: self.set_time(r, 1, t))
         self.player.setEndHere.connect(lambda r, t: self.set_time(r, 2, t))
-        pcl.addWidget(self.player, 1)
+        self.wave = WavePanel()
+        tl = self.wave.tl
+        tl.seekRequested.connect(lambda t: self.player.seek_to(t, play=False))
+        tl.rowClicked.connect(self.select_row)
+        tl.rowDoubleClicked.connect(lambda r: self.player.seek_to(self.segs()[r]["start"]))
+        tl.timingChanged.connect(self.on_timeline_timing)
+        tl.rangeChanged.connect(self.on_range)
+        tl.audioOp.connect(self.on_audio_op)
+        tl.toggleRequested.connect(self.player.toggle)
+        self.player.mp.positionChanged.connect(lambda ms: tl.set_pos(ms / 1000, self.player.mp.duration() / 1000))
+        self.pv_split = QSplitter(Qt.Vertical)
+        self.pv_split.addWidget(self.player)
+        self.pv_split.addWidget(self.wave)
+        self.pv_split.setStretchFactor(0, 3)
+        self.pv_split.setStretchFactor(1, 1)
+        self.pv_split.setSizes([420, 150])
+        pcl.addWidget(self.pv_split, 1)
         self.split.addWidget(pc_)
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
@@ -837,11 +946,24 @@ class Main(QMainWindow):
                         ("Ctrl+Return", lambda: self.start("all")), ("Escape", self.cancel), ("Ctrl+M", self.open_models),
                         ("Ctrl+S", lambda: self.save_all(self.cur, ask=True)), ("F1", self.open_help),
                         ("Ctrl+P", self.toggle_pause), ("Ctrl+[", lambda: self.player.mark_here(True)),
-                        ("Ctrl+]", lambda: self.player.mark_here(False))):
+                        ("Ctrl+]", lambda: self.player.mark_here(False)), ("Ctrl+F", self.focus_search),
+                        ("Ctrl+H", self.replace_dialog), ("F3", lambda: self.next_hit(1)), ("Shift+F3", lambda: self.next_hit(-1)),
+                        ("Ctrl+G", self.focus_time), ("Alt+Up", lambda: self.step_row(-1)), ("Alt+Down", lambda: self.step_row(1)),
+                        ("Ctrl+L", self.loop_row)):
             a = QAction(self)
             a.setShortcut(QKeySequence(seq))
             a.triggered.connect(fn)
             self.addAction(a)
+        # 되돌리기: 글자 편집칸 안에서는 그 칸의 Ctrl+Z 가 먼저(LineEditor·QLineEdit 가 단축키를 먼저 받음)
+        self.act_undo = self.undo.createUndoAction(self, "되돌리기")
+        self.act_undo.setShortcuts([QKeySequence("Ctrl+Z")])
+        self.act_redo = self.undo.createRedoAction(self, "다시 실행")
+        self.act_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+        self.addAction(self.act_undo)
+        self.addAction(self.act_redo)
+        self.b_undo.setToolTip("<b>되돌리기</b> (Ctrl+Z)<br>자막 추가·삭제·수정·줄바꿈·나누기·합치기·시간·화자·소리 편집을 하나씩 되돌립니다.<br>"
+                               "글자를 고치는 칸 안에서는 그 칸의 글자 되돌리기가 먼저 됩니다.")
+        self.b_redo.setToolTip("<b>다시 실행</b> (Ctrl+Y)<br>되돌린 편집을 다시 적용합니다. 새 편집을 하면 다시 실행 기록은 지워집니다.")
 
     def apply_theme(self, name: str | None = None):
         """테마 + 스킨. 스킨이 있으면 창 배경은 그림(Canvas)이 그리고, 카드·패널은 '패널 투명도'만큼 비친다."""
@@ -983,7 +1105,11 @@ class Main(QMainWindow):
                 continue
             if p.suffix.lower() not in MEDIA_EXT or str(p) in self.files:
                 continue
-            self.files[str(p)] = {"segments": [], "lang": "", "tgt": ""}
+            self.files[str(p)] = {"segments": [], "lang": "", "tgt": "", "audio_ops": []}
+            saved = edit.load_project(PROJ, str(p))
+            if saved and saved.get("segments") is not None:
+                self.files[str(p)].update(saved)
+                self.log(f"이전에 고친 내용을 불러왔습니다: {p.name} (구간 {len(saved.get('segments') or [])}개)")
             it = QListWidgetItem(p.name)
             it.setData(Qt.UserRole, str(p))
             it.setToolTip(str(p))
@@ -997,13 +1123,25 @@ class Main(QMainWindow):
         it = self.flist.currentItem()
         if not it or self.proc:
             return
-        self.files.pop(it.data(Qt.UserRole), None)
+        path = it.data(Qt.UserRole)
+        self.flush_saves()
+        self.files.pop(path, None)
+        st = self.stacks.pop(path, None)
+        if st:
+            self.undo.removeStack(st)
         self.flist.takeItem(self.flist.row(it))
         self.update_buttons()
 
     def select_file(self, path: str | None):
+        if self.table.state() == QAbstractItemView.EditingState:
+            self.table.setFocus()
         self.cur = path
         self.player.load(path)
+        self.player.loop = None
+        self.wave.tl.load(path)
+        self.undo.setActiveStack(self.stack_for(path) if path else None)
+        self.results.clear()
+        self.results.setVisible(False)
         self.fill_table()
         self.update_buttons()
 
@@ -1016,13 +1154,20 @@ class Main(QMainWindow):
                 it.setText(done + Path(path).name + (f"  [{d['lang']}→{d['tgt']}]" if d.get("tgt") else f"  [{d['lang']}]" if d["lang"] else ""))
 
     # ---------- 표 ----------
-    def fill_table(self):
+    def segs(self) -> list[dict]:
+        return self.files.get(self.cur, {}).get("segments", []) if self.cur else []
+
+    def fill_table(self, keep_row: int | None = None):
         if not hasattr(self, "table"):
             return
         self.filling = True
-        segs = self.files.get(self.cur, {}).get("segments", []) if self.cur else []
+        sb = self.table.verticalScrollBar().value()
+        segs = self.segs()
         self.table.setRowCount(len(segs))
-        warn, edit = QColor(self.colors["warn"]), QColor(self.colors["edit"])
+        warn, edc, bad = QColor(self.colors["warn"]), QColor(self.colors["edit"]), QColor("#5A2A2A" if self.theme == "dark" else "#F8D0CC")
+        issues: dict[int, list[str]] = {}
+        for i, m in edit.check(segs):
+            issues.setdefault(i, []).append(m)
         for r, s in enumerate(segs):
             flags = []
             if s.get("uncertain"):
@@ -1031,74 +1176,571 @@ class Main(QMainWindow):
                 flags.append("⚠ " + s["tr_flag"])
             if s.get("edited"):
                 flags.append("✎")
-            vals = [str(r + 1), ts(s["start"]), ts(s["end"]), s.get("text", ""), s.get("tr", ""), " ".join(flags)]
+            flags += issues.get(r, [])
+            vals = [str(r + 1), ts(s["start"]), ts(s["end"]), s.get("spk") or "", s.get("text", ""), s.get("tr", ""), " · ".join(flags)]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
-                if c in (0, 5):
+                if c in (C_NUM, C_FLAG):
                     it.setFlags(it.flags() & ~Qt.ItemIsEditable)
-                if (s.get("uncertain") and c == 3) or (s.get("tr_flag") and c == 4):
+                if c == C_FLAG and issues.get(r):
+                    it.setToolTip("\n".join(issues[r]))
+                if c in (C_TXT, C_TR):
+                    n = len((v or "").split("\n"))
+                    it.setToolTip(f"{n}줄 · {edit.width(v.replace(chr(10), '')):g}자 · {s['end'] - s['start']:.2f}초" if v else "")
+                if (s.get("uncertain") and c == C_TXT) or (s.get("tr_flag") and c == C_TR):
                     it.setBackground(warn)
-                elif s.get("edited") and c in (3, 4):
-                    it.setBackground(edit)
+                elif issues.get(r) and c in (C_ST, C_EN, C_FLAG):
+                    it.setBackground(bad)
+                elif s.get("edited") and c in (C_TXT, C_TR):
+                    it.setBackground(edc)
                 self.table.setItem(r, c, it)
         self.table.resizeRowsToContents()
+        self.table.verticalScrollBar().setValue(sb)
         if hasattr(self, "player"):
             self.player.set_segments(segs)
+            self.wave.tl.set_segments(segs, self.files.get(self.cur, {}).get("audio_ops", []) if self.cur else [])
         d = self.files.get(self.cur) if self.cur else None
         if d and segs:
             n_u = sum(1 for s in segs if s.get("uncertain"))
             n_f = sum(1 for s in segs if s.get("tr_flag"))
+            n_i = len(issues)
             self.lbl_info.setText(f"구간 {len(segs)}개 · 언어 {LANG_NAME.get(d['lang'], d['lang'] or '?')}"
                                   + (f" → {LANG_NAME.get(d['tgt'], d['tgt'])}" if d.get("tgt") else "")
-                                  + (f" · 불확실 {n_u}" if n_u else "") + (f" · 번역 확인 필요 {n_f}" if n_f else ""))
+                                  + (f" · 불확실 {n_u}" if n_u else "") + (f" · 번역 확인 필요 {n_f}" if n_f else "")
+                                  + (f" · 자막 기준 확인 {n_i}줄" if n_i else ""))
         else:
-            self.lbl_info.setText("파일을 고르고 ‘인식’을 누르세요." if self.cur else "왼쪽에 파일을 끌어다 놓으세요.")
+            self.lbl_info.setText("파일을 고르고 ‘인식’을 누르세요. 또는 ‘도구 → 자막 불러오기’." if self.cur else "왼쪽에 파일을 끌어다 놓으세요.")
         self.filling = False
+        if keep_row is not None and 0 <= keep_row < len(segs):
+            self.select_row(keep_row, seek=False)
+
+    # 모든 편집은 여기로: 바꾸기 전·후를 찍어 되돌리기 기록에 넣는다
+    def stack_for(self, path: str) -> QUndoStack:
+        if path not in self.stacks:
+            st = QUndoStack(self)
+            st.setUndoLimit(300)
+            self.undo.addStack(st)
+            self.stacks[path] = st
+        return self.stacks[path]
+
+    def apply(self, fn, text: str, row: int = -1) -> bool:
+        """fn(segs, d) 가 자막·오디오 편집을 바꾼다. 바뀐 게 없으면 기록하지 않는다."""
+        if not self.cur or self.proc:
+            return False
+        d = self.files[self.cur]
+        d.setdefault("audio_ops", [])
+        before = edit.snap(d)
+        try:
+            fn(d["segments"], d)
+        except (ValueError, IndexError) as e:
+            for k in edit.KEYS:                              # 실패하면 원래대로
+                d[k] = before[k]
+            self.log(f"편집 실패: {e}")
+            return False
+        after = edit.snap(d)
+        if after == before:
+            return False
+        self.stack_for(self.cur).push(edit.Snap(self, self.cur, before, after, text, row))
+        return True
+
+    def after_edit(self, path: str, row: int = -1):
+        """편집·되돌리기·다시 실행 뒤 화면과 저장을 맞춘다(Snap 이 부름)."""
+        self.mark_dirty(path)
+        self.mark_file(path)
+        if path == self.cur:
+            QTimer.singleShot(0, lambda: self.fill_table(keep_row=row if row >= 0 else None))
+
+    def mark_dirty(self, path: str):
+        self.dirty.add(path)
+        self.save_timer.start(800)
+
+    def flush_saves(self):
+        for p in list(self.dirty):
+            if p in self.files:
+                try:
+                    edit.save_project(PROJ, p, self.files[p])
+                except OSError as e:
+                    self.log(f"자동 저장 실패: {e}")
+            self.dirty.discard(p)
 
     def on_edit(self, it: QTableWidgetItem):
         if self.filling or not self.cur:
             return
-        s = self.files[self.cur]["segments"][it.row()]
-        c = it.column()
-        try:
-            if c == 1:
-                s["start"] = parse_ts(it.text())
-            elif c == 2:
-                s["end"] = parse_ts(it.text())
-            elif c == 3:
-                s["text"] = it.text()
-            elif c == 4:
-                s["tr"] = it.text()
+        r, c, v = it.row(), it.column(), it.text()
+
+        def fn(segs, _d):
+            s = segs[r]
+            if c in (C_ST, C_EN):
+                t = parse_ts(v)
+                s["start" if c == C_ST else "end"] = round(t, 3)
+                if s["end"] <= s["start"]:
+                    raise ValueError(f"끝({ts(s['end'])})이 시작({ts(s['start'])})보다 빠릅니다")
+            elif c == C_SPK:
+                s["spk"] = v.strip().upper()[:3]
+            elif c == C_TXT:
+                s["text"] = v
+            elif c == C_TR:
+                s["tr"] = v
                 s["tr_flag"] = ""
             else:
                 return
+            s["edited"] = True
+        name = {C_ST: "시작 시각", C_EN: "끝 시각", C_SPK: "화자", C_TXT: "원문", C_TR: "번역"}.get(c, "")
+        try:
+            if not self.apply(fn, f"{r + 1}번 {name} 고침", r):
+                QTimer.singleShot(0, lambda: self.fill_table(keep_row=r))     # 바뀐 게 없거나 실패: 표를 원래 값으로
         except ValueError:
-            self.log(f"시각 형식이 맞지 않습니다: {it.text()} (예: 00:01:02.500)")
-        s["edited"] = True
-        QTimer.singleShot(0, self.fill_table)
+            self.log(f"시각 형식이 맞지 않습니다: {v} (예: 00:01:02.500)")
+            QTimer.singleShot(0, lambda: self.fill_table(keep_row=r))
 
     def on_row_click(self, r: int, c: int):
-        segs = self.files.get(self.cur, {}).get("segments", []) if self.cur else []
-        if 0 <= r < len(segs) and c in (0, 1, 2, 5):          # 글자 칸은 두 번 눌러 고치므로 시각·번호 칸에서만 바로 재생
-            self.player.seek_to(segs[r]["start"])
-        elif 0 <= r < len(segs):
-            self.player.seek_to(segs[r]["start"], play=False)
+        segs = self.segs()
+        if 0 <= r < len(segs):
+            self.wave.tl.set_row(r)
+            self.player.seek_to(segs[r]["start"], play=c in (C_NUM, C_ST, C_EN, C_FLAG))   # 글자 칸은 두 번 눌러 고치므로 바로 재생하지 않음
+
+    def select_row(self, r: int, seek: bool = True):
+        if 0 <= r < self.table.rowCount():
+            self.table.selectRow(r)
+            self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
+            self.wave.tl.set_row(r)
+            if seek:
+                self.player.seek_to(self.segs()[r]["start"], play=False)
 
     def on_play_row(self, r: int):
         if r >= 0 and r < self.table.rowCount() and self.table.state() != QAbstractItemView.EditingState:
             self.table.selectRow(r)
             self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
+            self.wave.tl.sel_row = r
 
     def set_time(self, r: int, col: int, t: float):
         """플레이어 메뉴 ‘지금 위치를 시작/끝으로’: 싱크가 어긋난 줄을 손으로 맞춤."""
-        segs = self.files.get(self.cur, {}).get("segments", []) if self.cur else []
-        if 0 <= r < len(segs):
-            segs[r]["start" if col == 1 else "end"] = round(t, 3)
-            if segs[r]["end"] <= segs[r]["start"]:
-                segs[r]["end"] = round(segs[r]["start"] + 0.5, 3)
-            segs[r]["edited"] = True
+        def fn(segs, _d):
+            s = segs[r]
+            s["start" if col == 1 else "end"] = round(t, 3)
+            if s["end"] <= s["start"]:
+                s["end"] = round(s["start"] + 0.5, 3)
+            s["edited"] = True
+        if 0 <= r < len(self.segs()) and self.apply(fn, f"{r + 1}번 {'시작' if col == 1 else '끝'} 시각", r):
             self.log(f"{r + 1}번 줄 {'시작' if col == 1 else '끝'}을 {ts(t)} 로 고쳤습니다.")
-            self.fill_table()
+
+    def on_timeline_timing(self, r: int, a: float, b: float):
+        def fn(segs, _d):
+            segs[r].update(start=a, end=b, edited=True)
+        self.apply(fn, f"{r + 1}번 시간 옮김", r)
+
+    def sel_rows(self) -> list[int]:
+        return sorted({i.row() for i in self.table.selectedIndexes()})
+
+    def eventFilter(self, obj, e):
+        """표: 편집 중이 아닐 때 Space = 재생/멈춤, Delete = 줄 삭제, Insert = 아래에 줄 추가."""
+        if obj is self.table and e.type() == QEvent.KeyPress and self.table.state() != QAbstractItemView.EditingState:
+            k = e.key()
+            if k == Qt.Key_Space and not e.modifiers():
+                self.player.toggle()
+                return True
+            if k == Qt.Key_Delete and self.sel_rows():
+                self.delete_rows()
+                return True
+            if k == Qt.Key_Insert:
+                self.insert_row(1)
+                return True
+        return super().eventFilter(obj, e)
+
+    # ---------- 줄 추가·삭제·나누기·합치기·화자 ----------
+    def row_menu(self, pos):
+        if not self.cur or self.proc:
+            return
+        rows = self.sel_rows()
+        r = rows[0] if rows else -1
+        m = QMenu(self)
+        m.addAction("위에 새 줄 추가", lambda: self.insert_row(0)).setEnabled(r >= 0)
+        m.addAction("아래에 새 줄 추가   (Insert)", lambda: self.insert_row(1))
+        m.addAction(f"선택한 {len(rows)}줄 삭제   (Delete)", self.delete_rows).setEnabled(bool(rows))
+        m.addSeparator()
+        m.addAction("재생 위치에서 둘로 나누기", lambda: self.split_row(True)).setEnabled(r >= 0)
+        m.addAction("가운데에서 둘로 나누기", lambda: self.split_row(False)).setEnabled(r >= 0)
+        m.addAction("선택한 줄 합치기" if len(rows) > 1 else "다음 줄과 합치기", self.merge_rows).setEnabled(r >= 0 and r + 1 < len(self.segs()) or len(rows) > 1)
+        m.addSeparator()
+        sm = m.addMenu("화자 지정")
+        for k in ("A", "B", "C", "D", ""):
+            sm.addAction(k or "모름(지움)", lambda x=k: self.set_speaker(x)).setEnabled(bool(rows))
+        m.addSeparator()
+        m.addAction("이 줄 반복 재생   (Ctrl+L)", self.loop_row).setEnabled(r >= 0)
+        m.addAction("반복 재생 끄기", self.loop_off).setEnabled(self.player.loop is not None)
+        m.addAction("선택한 줄 시간 이동…", lambda: self.shift_dialog(True)).setEnabled(bool(rows))
+        m.exec(self.table.viewport().mapToGlobal(pos))
+
+    def insert_row(self, below: int):
+        rows = self.sel_rows()
+        at = (rows[-1] + below) if rows else len(self.segs())
+        res = {}
+        if self.apply(lambda segs, _d: res.setdefault("i", edit.insert_at(segs, at)), f"{at + 1}번에 줄 추가", at):
+            QTimer.singleShot(0, lambda: (self.select_row(res["i"]), self.table.editItem(self.table.item(res["i"], C_TR if self.files[self.cur].get("tgt") else C_TXT))))
+
+    def delete_rows(self):
+        rows = self.sel_rows()
+        if not rows:
+            return
+
+        def fn(segs, _d):
+            for r in reversed(rows):
+                del segs[r]
+        self.apply(fn, f"{len(rows)}줄 삭제", min(rows[0], len(self.segs()) - len(rows) - 1))
+
+    def split_row(self, at_play: bool):
+        rows = self.sel_rows()
+        if not rows:
+            return
+        r = rows[0]
+        t = self.player.mp.position() / 1000 if at_play else None
+        self.apply(lambda segs, _d: edit.split_seg(segs, r, t=t), f"{r + 1}번 나누기", r)
+
+    def merge_rows(self):
+        rows = self.sel_rows()
+        if not rows:
+            return
+        a, b = (rows[0], rows[-1]) if len(rows) > 1 else (rows[0], rows[0] + 1)
+        if b < len(self.segs()):
+            self.apply(lambda segs, _d: edit.merge_segs(segs, a, b), f"{a + 1}~{b + 1}번 합치기", a)
+
+    def set_speaker(self, k: str):
+        rows = self.sel_rows()
+
+        def fn(segs, _d):
+            for r in rows:
+                segs[r]["spk"] = k
+        self.apply(fn, f"화자 {k or '모름'} 지정", rows[0] if rows else -1)
+
+    # ---------- 이동·반복 ----------
+    def step_row(self, d: int):
+        segs = self.segs()
+        if segs:
+            rows = self.sel_rows()
+            cur = rows[0] if rows else edit.at_time(segs, self.player.mp.position() / 1000)
+            self.select_row(min(max(cur + d, 0), len(segs) - 1))
+
+    def loop_row(self):
+        rows = self.sel_rows()
+        if self.range[0] >= 0:
+            a, b = self.range
+        elif rows:
+            a, b = self.segs()[rows[0]]["start"], self.segs()[rows[-1]]["end"]
+        else:
+            return
+        self.player.loop = (a, b)
+        self.player.seek_to(a)
+        self.log(f"반복 재생: {ts(a)} ~ {ts(b)} (Ctrl+L 다시 누르거나 메뉴에서 끄기)")
+
+    def loop_off(self):
+        self.player.loop = None
+        self.log("반복 재생을 껐습니다.")
+
+    def on_range(self, a: float, b: float):
+        self.range = (a, b)
+
+    # ---------- 시각 이동·검색·바꾸기 ----------
+    def _edit_bar(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.ed_time = QLineEdit()
+        self.ed_time.setPlaceholderText("00:00:00.000 또는 #번호")
+        self.ed_time.setFixedWidth(168)
+        self.ed_time.setToolTip("<b>시각으로 이동</b> (Ctrl+G)<br>시:분:초.밀리초 를 넣고 Enter. 그 시각의 자막 줄이 선택되고 영상도 그리로 갑니다.<br>"
+                                "예) 1:02:03.500 · 12:30 · 75.2 · #120(120번 줄)")
+        self.ed_time.returnPressed.connect(self.goto_time)
+        row.addWidget(self.ed_time)
+        self.ed_find = QLineEdit()
+        self.ed_find.setPlaceholderText("검색어(단어·문장)")
+        self.ed_find.setToolTip("<b>찾기</b> (Ctrl+F)<br>Enter 또는 F3 = 다음, Shift+F3 = 이전. 찾은 줄은 아래 목록에 원문 | 번역으로 모두 나옵니다.")
+        self.ed_find.returnPressed.connect(self.run_find)
+        self.ed_find.textChanged.connect(lambda _t: setattr(self, "hits", []))
+        row.addWidget(self.ed_find, 1)
+        self.cb_where = QComboBox()
+        for t, k in (("원문+번역", "both"), ("원문", "text"), ("번역", "tr")):
+            self.cb_where.addItem(t, k)
+        self.cb_where.setToolTip("어디에서 찾을지")
+        self.cb_where.currentIndexChanged.connect(lambda _i: setattr(self, "hits", []))
+        row.addWidget(self.cb_where)
+        self.ck_case = QCheckBox("Aa")
+        self.ck_case.setToolTip("대소문자 구분")
+        self.ck_whole = QCheckBox("낱말")
+        self.ck_whole.setToolTip("낱말 전체가 같을 때만(부분 일치 끔). 예) ‘the’ 가 ‘there’ 에 걸리지 않음")
+        for ck in (self.ck_case, self.ck_whole):
+            ck.toggled.connect(lambda _c: setattr(self, "hits", []))
+            row.addWidget(ck)
+
+        def tb(text, tip, fn):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            if fn:
+                b.clicked.connect(fn)
+            row.addWidget(b)
+            return b
+        tb("◀", "이전 결과 (Shift+F3)", lambda: self.next_hit(-1))
+        tb("▶", "다음 결과 (F3)", lambda: self.next_hit(1))
+        tb("바꾸기…", "<b>찾아 바꾸기</b> (Ctrl+H)<br>지금 검색어를 다른 말로 바꿉니다(원문·번역 고른 곳만). 되돌리기로 한 번에 되돌릴 수 있습니다.", self.replace_dialog)
+        self.b_undo, self.b_redo = QToolButton(), QToolButton()        # 위 정보 줄 오른쪽에 붙임
+        self.b_undo.setText("↶ 되돌리기")
+        self.b_redo.setText("↷ 다시 실행")
+        self.b_undo.clicked.connect(self.undo.undo)
+        self.b_redo.clicked.connect(self.undo.redo)
+        self.b_undo.setEnabled(False)
+        self.b_redo.setEnabled(False)
+        self.undo.canUndoChanged.connect(lambda ok: self.b_undo.setEnabled(ok and not self.proc))
+        self.undo.canRedoChanged.connect(lambda ok: self.b_redo.setEnabled(ok and not self.proc))
+        self.b_tools = QToolButton()
+        self.b_tools.setText("도구 ▾")
+        self.b_tools.setToolTip( "<b>자막 도구</b><br>자막 기준 검사, 시간 일괄 이동, 간격 정리, 자막 불러오기, 소리 편집 내보내기")
+        m = QMenu(self)
+        m.addAction("자막 기준 검사(겹침·길이·줄 길이·읽기 속도)", self.run_check)
+        m.addAction("전체 시간 이동…", lambda: self.shift_dialog(False))
+        m.addAction("선택한 줄 시간 이동…", lambda: self.shift_dialog(True))
+        m.addAction("겹침·좁은 간격 정리(최소 간격 2프레임)", self.fix_gaps)
+        m.addSeparator()
+        m.addAction("자막 불러오기 → 원문(SRT/VTT)…", lambda: self.import_subs("text"))
+        m.addAction("자막 불러오기 → 번역(시간 맞춰 채움)…", lambda: self.import_subs("tr"))
+        m.addSeparator()
+        m.addAction("소리 편집 반영한 오디오 내보내기(WAV)…", self.export_audio)
+        m.addAction("소리 편집 반영한 새 영상 만들기…", lambda: self.export_video(False))
+        m.addAction("다른 오디오 파일로 소리 바꾼 새 영상 만들기…", lambda: self.export_video(True))
+        m.addAction("소리 편집 모두 지우기", lambda: self.apply(lambda _s, d: d.__setitem__("audio_ops", []), "소리 편집 모두 지움"))
+        self.b_tools.setMenu(m)
+        self.b_tools.setPopupMode(QToolButton.InstantPopup)
+        return row
+
+    def focus_search(self):
+        self.ed_find.setFocus()
+        self.ed_find.selectAll()
+
+    def focus_time(self):
+        self.ed_time.setText(ts(self.player.mp.position() / 1000))
+        self.ed_time.setFocus()
+        self.ed_time.selectAll()
+
+    def goto_time(self):
+        txt = self.ed_time.text().strip()
+        segs = self.segs()
+        try:
+            if txt.startswith("#"):
+                r = int(txt[1:]) - 1
+                if not 0 <= r < len(segs):
+                    raise ValueError
+                self.select_row(r)
+                return
+            t = parse_ts(txt)
+        except ValueError:
+            self.log(f"시각 형식이 맞지 않습니다: {txt} (예: 1:02:03.500 · 12:30 · #120)")
+            return
+        self.player.seek_to(t, play=False)
+        self.wave.tl.set_pos(t, self.player.mp.duration() / 1000)
+        if segs:
+            r = edit.at_time(segs, t)
+            self.table.selectRow(r)
+            self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
+            self.wave.tl.set_row(r)
+
+    def run_find(self):
+        if not self.hits:
+            q = self.ed_find.text()
+            try:
+                self.hits = edit.find(self.segs(), q, self.cb_where.currentData(), self.ck_case.isChecked(), self.ck_whole.isChecked())
+            except Exception:  # noqa: BLE001
+                self.hits = []
+            self.show_results([(r, "") for r in self.hits], f"‘{q}’ {len(self.hits)}개 찾음" if q else "")
+            self.hit_i = -1
+            if not self.hits:
+                return                                       # 0개면 끝(next_hit ↔ run_find 가 서로 부르며 멈추던 문제)
+        self.next_hit(1)
+
+    def next_hit(self, d: int):
+        if not self.hits:
+            if self.ed_find.text():
+                self.run_find()
+            return
+        self.hit_i = (getattr(self, "hit_i", -1) + d) % len(self.hits)
+        self.results.blockSignals(True)
+        self.results.setCurrentRow(self.hit_i + 1)
+        self.results.blockSignals(False)
+        self.select_row(self.hits[self.hit_i])
+
+    def show_results(self, items: list[tuple[int, str]], title: str):
+        self.results.blockSignals(True)
+        self.results.clear()
+        segs = self.segs()
+        if title:
+            head = QListWidgetItem(title)
+            head.setFlags(Qt.NoItemFlags)
+            self.results.addItem(head)
+        for r, msg in items:
+            s = segs[r]
+            it = QListWidgetItem(f"#{r + 1}  {ts(s['start'])}  {('[' + msg + ']  ') if msg else ''}"
+                                 f"{(s.get('text') or '').replace(chr(10), ' / ')}  |  {(s.get('tr') or '').replace(chr(10), ' / ')}")
+            it.setData(Qt.UserRole, r)
+            self.results.addItem(it)
+        self.results.blockSignals(False)
+        self.results.setVisible(bool(items) or bool(title))
+
+    def on_result(self, i: int):
+        it = self.results.item(i)
+        if it is not None and it.data(Qt.UserRole) is not None:
+            r = it.data(Qt.UserRole)
+            if r in self.hits:
+                self.hit_i = self.hits.index(r)
+            self.select_row(r)
+
+    def replace_dialog(self):
+        q = self.ed_find.text()
+        if not q or not self.cur:
+            self.focus_search()
+            return
+        where = self.cb_where.currentText()
+        rep, ok = QInputDialog.getText(self, "찾아 바꾸기", f"‘{q}’ 을(를) 무엇으로 바꿀까요? (대상: {where})")
+        if not ok:
+            return
+        res = {}
+        self.apply(lambda segs, _d: res.setdefault("n", edit.replace(segs, q, rep, self.cb_where.currentData(),
+                                                                       self.ck_case.isChecked(), self.ck_whole.isChecked())),
+                   f"‘{q}’→‘{rep}’ 바꾸기")
+        self.hits = []
+        self.log(f"{res.get('n', 0)}곳을 바꿨습니다. 되돌리기(Ctrl+Z)로 한 번에 되돌릴 수 있습니다.")
+
+    # ---------- 검사·일괄 조정·불러오기 ----------
+    def run_check(self):
+        res = edit.check(self.segs())
+        self.hits = sorted({r for r, _ in res})
+        self.hit_i = -1
+        self.show_results(res, f"자막 기준 검사: {len(self.hits)}줄에서 {len(res)}건 (한국어 줄당 16자·2줄·초당 14자·0.83~7초·간격 2프레임)")
+        self.log(f"자막 기준 검사: {len(res)}건")
+
+    def shift_dialog(self, selected: bool):
+        rows = self.sel_rows() if selected else None
+        if selected and not rows:
+            return
+        ms, ok = QInputDialog.getInt(self, "시간 이동", ("선택한 " + str(len(rows)) + "줄" if selected else "전체 자막") +
+                                     "을 몇 ms 옮길까요? (앞당기기는 음수, 예: -500)", 0, -3_600_000, 3_600_000, 100)
+        if ok and ms:
+            self.apply(lambda segs, _d: edit.shift(segs, rows, ms / 1000), f"시간 {ms:+d}ms 이동", rows[0] if rows else -1)
+
+    def fix_gaps(self):
+        res = {}
+        self.apply(lambda segs, _d: res.setdefault("n", edit.fix_gaps(segs)), "간격 정리")
+        self.log(f"간격 정리: {res.get('n', 0)}줄 고침")
+
+    def import_subs(self, field: str):
+        if not self.cur:
+            return
+        f, _ = QFileDialog.getOpenFileName(self, "자막 불러오기", str(Path(self.cur).parent), "자막 (*.srt *.vtt)")
+        if not f:
+            return
+        try:
+            cues = subtitle.parse_srt(Path(f).read_text(encoding="utf-8-sig", errors="replace"))
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "자막 불러오기", f"읽지 못했습니다: {e}")
+            return
+        if not cues:
+            QMessageBox.information(self, "자막 불러오기", "자막 줄을 찾지 못했습니다(SRT/VTT 형식인지 확인).")
+            return
+
+        def fn(segs, d):
+            if field == "text" or not segs:            # 원문으로: 새 목록(번역칸에 넣을 때 표가 비어 있어도 새로 만듦)
+                segs[:] = [{**c, field: c["text"], "text": c["text"] if field == "text" else "", "tr": c["text"] if field == "tr" else "",
+                            "uncertain": False, "edited": True} for c in cues]
+                return
+            for s in segs:                                # 번역으로: 시간이 가장 많이 겹치는 자막 글을 채움
+                best, ov = None, 0.0
+                for c in cues:
+                    o = min(s["end"], c["end"]) - max(s["start"], c["start"])
+                    if o > ov:
+                        best, ov = c, o
+                if best:
+                    s["tr"], s["tr_flag"], s["edited"] = best["text"], "", True
+        if self.apply(fn, f"자막 불러오기({'원문' if field == 'text' else '번역'})"):
+            self.log(f"자막 불러옴: {Path(f).name} ({len(cues)}줄 → {'원문' if field == 'text' else '번역'})")
+
+    # ---------- 소리 편집(비파괴) ----------
+    def on_audio_op(self, op: str, a: float, b: float):
+        if op == "loop":
+            self.player.loop = (a, b)
+            self.player.seek_to(a)
+            return
+        if op == "loop_off":
+            self.loop_off()
+            return
+        if op == "preview":
+            self.preview_audio(a, b)
+            return
+        if op == "newrow":
+            def fn(segs, _d):
+                i = next((k for k, s in enumerate(segs) if s["start"] > a), len(segs))
+                segs.insert(i, edit.new_seg(a, b))
+            self.apply(fn, "고른 구간을 새 줄로")
+            return
+        if op == "clear":
+            def fn(_s, d):
+                d["audio_ops"] = [o for o in d["audio_ops"] if o["end"] <= a or o["start"] >= b]
+            self.apply(fn, "고른 구간 소리 편집 지움")
+            return
+        o = {"op": op, "start": round(a, 3), "end": round(b, 3)}
+        if op.startswith("gain"):
+            o = {"op": "gain", "start": round(a, 3), "end": round(b, 3), "db": float(op[4:])}
+        self.apply(lambda _s, d: d["audio_ops"].append(o), {"gain": "소리 크기", "mute": "무음", "fade_in": "페이드 인", "fade_out": "페이드 아웃"}[o["op"]])
+
+    def preview_audio(self, a: float, b: float):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        try:
+            out = media.render_audio(self.cur, self.files[self.cur].get("audio_ops", []), paths.CACHE / "preview.wav", a, b)
+        except RuntimeError as e:
+            QMessageBox.warning(self, "미리 듣기", str(e))
+            return
+        self.player.mp.pause()
+        if not hasattr(self, "pv_mp"):
+            self.pv_mp, self.pv_ao = QMediaPlayer(self), QAudioOutput(self)
+            self.pv_mp.setAudioOutput(self.pv_ao)
+        self.pv_ao.setVolume(self.player.ao.volume())
+        self.pv_mp.setSource(QUrl())
+        self.pv_mp.setSource(QUrl.fromLocalFile(str(out)))
+        self.pv_mp.play()
+        self.log(f"미리 듣기: {ts(a)} ~ {ts(b)} (소리 편집 반영)")
+
+    def export_audio(self):
+        if not self.cur:
+            return
+        default = media.free_name(Path(self.out_dir) / f"{Path(self.cur).stem}.edited.wav")
+        f, _ = QFileDialog.getSaveFileName(self, "오디오 내보내기", str(default), "WAV (*.wav)")
+        if f:
+            self._bg(lambda: media.render_audio(self.cur, self.files[self.cur].get("audio_ops", []), media.free_name(Path(f))), "오디오 내보내기")
+
+    def export_video(self, replace: bool):
+        if not self.cur:
+            return
+        new_audio, offset = None, 0.0
+        if replace:
+            new_audio, _ = QFileDialog.getOpenFileName(self, "넣을 오디오 파일", str(Path(self.cur).parent),
+                                                       "오디오 (*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus *.mka);;모든 파일 (*.*)")
+            if not new_audio:
+                return
+            ms, ok = QInputDialog.getInt(self, "오디오 시작 위치", "새 오디오를 몇 ms 늦게 시작할까요? (0 = 영상과 같이 시작)", 0, 0, 3_600_000, 100)
+            if not ok:
+                return
+            offset = ms / 1000
+        ext = Path(self.cur).suffix.lower() if Path(self.cur).suffix.lower() in (".mp4", ".mkv", ".mov") else ".mkv"
+        default = media.free_name(Path(self.out_dir) / f"{Path(self.cur).stem}.{'newaudio' if replace else 'edited'}{ext}")
+        f, _ = QFileDialog.getSaveFileName(self, "새 영상 저장(원본은 그대로)", str(default), f"*{ext}")
+        if f:
+            src, ops = self.cur, ([] if replace else self.files[self.cur].get("audio_ops", []))
+            self._bg(lambda: media.remux_with_audio(src, ops, Path(f), new_audio, offset), "새 영상 만들기")
+
+    def _bg(self, fn, name: str):
+        """오래 걸리는 FFmpeg 작업은 따로 돌려 화면이 멈추지 않게."""
+        self.log(f"{name} 시작…")
+        t = Task(lambda _log, _prog: fn())
+        t.done.connect(lambda res, err: self.log(f"{name} 실패: {err}") if err else self.log(f"{name} 완료: {res}"))
+        t.done.connect(lambda *_: setattr(self, "_task", None))
+        self._task = t
+        t.start()
 
     # ---------- 작업 ----------
     def update_buttons(self):
@@ -1116,6 +1758,11 @@ class Main(QMainWindow):
         self.b_retry.setEnabled(not busy and self.job is not None)
         self.b_save.setEnabled(has_segs and not busy)
         self.flist.setEnabled(not busy)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers if busy else
+                                   QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)   # 작업 중에는 결과가 덮어쓰므로 편집 잠금
+        self.b_tools.setEnabled(not busy)
+        self.b_undo.setEnabled(not busy and self.undo.canUndo())
+        self.b_redo.setEnabled(not busy and self.undo.canRedo())
 
     def build_job(self, mode: str, path: str) -> dict | None:
         asr_key, mt_key = self.cb_asr.currentData(), self.cb_mt.currentData()
@@ -1174,6 +1821,9 @@ class Main(QMainWindow):
 
     def run_job(self, job: dict):
         self.job = job
+        if self.table.state() == QAbstractItemView.EditingState:
+            self.table.setFocus()                                   # 고치던 칸을 먼저 확정
+        self.job_before = edit.snap(self.files[job["input"]])
         jf = paths.CACHE / "job.json"
         jf.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
         for f in (paths.CACHE / "job.stop", paths.CACHE / "job.pause"):   # 지난 작업의 신호 파일이 남아 있으면 지운다
@@ -1305,6 +1955,13 @@ class Main(QMainWindow):
         else:
             self.lbl_stage.setText("실패")
             self.log(f"작업 프로세스가 비정상 종료했습니다(코드 {code}). logs/worker_stderr.log 를 확인하세요.")
+        if job and self.job_before is not None and job["input"] in self.files:
+            d = self.files[job["input"]]
+            if edit.snap(d) != self.job_before:                    # 인식·번역 결과도 되돌릴 수 있게(편집 기록에 한 단계로)
+                name = {"asr": "인식", "mt": "번역", "all": "인식+번역"}[job["mode"]]
+                self.stack_for(job["input"]).push(edit.Snap(self, job["input"], self.job_before, edit.snap(d), name))
+            self.mark_dirty(job["input"])
+        self.job_before = None
         self.update_chips()
         self.update_buttons()
         # 목록 전체 처리 중이면 다음 파일로. 마지막 파일이었으면 next_in_queue 가 '끝났습니다'를 알린다(빠뜨리면 완료 안내가 안 나옴)
@@ -1410,6 +2067,8 @@ class Main(QMainWindow):
         st = self.settings
         st.setValue("window/geometry", self.saveGeometry())
         st.setValue("window/split3", self.split.saveState())
+        st.setValue("window/split_pv", self.pv_split.saveState())
+        self.flush_saves()
         st.sync()
         super().closeEvent(e)
 
