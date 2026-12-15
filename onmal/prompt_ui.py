@@ -14,6 +14,7 @@ from .translate import DEFAULT_OPTS, build_prompt, glossary_hits
 
 CFG = paths.CONFIG / "mt_prompt.json"
 GLOSS = paths.CONFIG / "glossary.csv"
+MARK = paths.CONFIG / "glossary_starter_ver.txt"
 STYLES = ["", "반말 — 친구·연인끼리 편한 말투", "존댓말 — 처음 만난 사이", "거칠고 저속한 말투", "속삭이듯 야하고 끈적한 말투",
           "명령조·가학적인 말투"]
 FIELDS = ("intensity", "polish", "no_period", "style", "instructions", "background", "use_glossary")
@@ -29,8 +30,14 @@ def _read() -> dict:
 def load_glossary() -> list[list[str]]:
     if not GLOSS.exists():
         glossary.save(GLOSS, glossary.STARTER)            # 처음 한 번 기본 성인물 용어집을 넣어 둔다
+        MARK.write_text(glossary.STARTER_VER, encoding="utf-8")
     try:
-        return glossary.load(GLOSS)
+        rows = glossary.load(GLOSS)
+        if (MARK.read_text(encoding="utf-8").strip() if MARK.exists() else "") != glossary.STARTER_VER:
+            rows, _n = glossary.merge_starter(rows)       # 새 버전 기본 용어 중 없는 것만 한 번 덧붙임(사용자 줄은 그대로)
+            glossary.save(GLOSS, rows)
+            MARK.write_text(glossary.STARTER_VER, encoding="utf-8")
+        return rows
     except (OSError, ValueError):
         return []
 
@@ -172,11 +179,12 @@ class PromptDialog(QDialog):
         w = QWidget()
         v = QVBoxLayout(w)
         hint = QLabel("원문에 이 단어가 나오면 정한 번역을 쓰게 합니다. 영어·프랑스어는 낱말 단위로만 찾습니다(cock ≠ cocktail). "
-                      "‘번역 언어’를 비우면 모든 번역 언어에 씁니다.")
+                      "‘번역 언어’를 비우면 모든 번역 언어에 씁니다. ‘원문 언어’(en·ja·zh·fr 등)를 적으면 그 언어 원문에만 씁니다. "
+                      "번역을 ‘보지/씹’처럼 / 로 여러 개 적으면 첫 번째를 쓰고, 검사할 때는 어느 것이든 맞으면 통과합니다.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         v.addWidget(hint)
-        self.tbl = QTableWidget(0, 4)
+        self.tbl = QTableWidget(0, len(glossary.HEADER))
         self.tbl.setHorizontalHeaderLabels(glossary.HEADER)
         self.tbl.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -185,7 +193,7 @@ class PromptDialog(QDialog):
         row = QHBoxLayout()
         for text, tip, fn in (("줄 추가", "빈 줄을 하나 추가합니다.", self.add_row),
                               ("선택 줄 삭제", "고른 줄을 지웁니다.", self.del_rows),
-                              ("기본 용어집 넣기", "성인물 기본 용어(영·일·중·불 → 한국어) 중 없는 것만 추가합니다.", self.add_starter),
+                              ("기본 용어집 넣기", f"성인물 기본 용어 {len(glossary.STARTER)}개(영·일·중·불·서·독 → 한국어) 중 없는 것만 추가합니다.", self.add_starter),
                               ("CSV 가져오기…", "엑셀 등에서 만든 CSV(원문, 번역, 번역 언어, 메모)를 불러와 더합니다.", self.import_csv),
                               ("CSV 내보내기…", "지금 용어집을 CSV 로 저장합니다(엑셀에서 열림).", self.export_csv)):
             b = QPushButton(text)
@@ -233,7 +241,7 @@ class PromptDialog(QDialog):
     def rows(self) -> list[list[str]]:
         out = []
         for r in range(self.tbl.rowCount()):
-            vals = [(self.tbl.item(r, c).text().strip() if self.tbl.item(r, c) else "") for c in range(4)]
+            vals = [(self.tbl.item(r, c).text().strip() if self.tbl.item(r, c) else "") for c in range(len(glossary.HEADER))]
             if vals[0] and vals[1]:
                 out.append(vals)
         return out
@@ -246,7 +254,7 @@ class PromptDialog(QDialog):
     def add_row(self, vals=None):
         r = self.tbl.rowCount()
         self.tbl.insertRow(r)
-        for c, val in enumerate((vals if isinstance(vals, list) else ["", "", "ko", ""])):
+        for c, val in enumerate((vals if isinstance(vals, list) else ["", "", "ko", "", ""])):
             self.tbl.setItem(r, c, QTableWidgetItem(val))
 
     def del_rows(self):
@@ -254,11 +262,9 @@ class PromptDialog(QDialog):
             self.tbl.removeRow(r)
 
     def add_starter(self):
-        have = {(r[0], r[2]) for r in self.rows()}
-        new = [r for r in glossary.STARTER if (r[0], r[2]) not in have]
-        for r in new:
-            self.add_row(list(r))
-        QMessageBox.information(self, "용어집", f"기본 용어 {len(new)}개를 추가했습니다.")
+        rows, n = glossary.merge_starter(self.rows())
+        self.set_rows(rows)
+        QMessageBox.information(self, "용어집", f"기본 용어 {n}개를 추가했습니다.")
 
     def import_csv(self):
         f, _ = QFileDialog.getOpenFileName(self, "용어집 가져오기", "", "CSV (*.csv)")
