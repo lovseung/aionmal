@@ -15,8 +15,13 @@ def _ts(t: float, sep: str) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
 
 
+def tidy(text: str) -> str:
+    """자막 글의 줄바꿈은 그대로 두고 빈 줄과 줄 끝 공백만 뺀다(SRT 는 빈 줄을 자막 끝으로 읽는다)."""
+    return "\n".join(ln.rstrip() for ln in (text or "").replace("\r\n", "\n").split("\n") if ln.strip())
+
+
 def _line(seg: dict, field: str, mark: bool) -> str:
-    text = (seg.get(field) or "").strip()
+    text = tidy(seg.get(field) or "")
     return (UNCERTAIN_MARK if mark and seg.get("uncertain") else "") + text
 
 

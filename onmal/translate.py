@@ -10,11 +10,13 @@ import socket
 import subprocess
 import time
 import urllib.request
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import glossary, paths
 
 LLAMA = paths.BIN / "llama" / "llama-server.exe"
+PARALLEL = 4             # 동시에 번역하는 묶음 수(llama-server 처리 칸 수와 같게)
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # 프롬프트에는 언어 전체 이름을 쓴다(모델 카드 권장)
@@ -138,12 +140,14 @@ def check(src: str, out: str, gloss: list | None = None, target: str = "", src_l
 class LlamaServer:
     GEN = {"temperature": 0.2, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05}   # 7B 카드 권장값, 온도만 낮춤
 
-    def __init__(self, model: Path, gpu_layers: int | None = 99, ctx: int = 4096, gen: dict | None = None, system: str = ""):
+    def __init__(self, model: Path, gpu_layers: int | None = 99, ctx: int = 4096, gen: dict | None = None, system: str = "",
+                 parallel: int = PARALLEL):
         """gpu_layers=None: --fit on 으로 그래픽 메모리에 맞게 GPU/CPU 분담을 자동 조절(30B MoE, 18GB > 12GB)."""
         # 서버는 cwd=bin/llama 로 뜨므로 상대 경로면 모델을 못 찾는다 → 절대 경로로
         self.model, self.gpu_layers, self.ctx = Path(model).resolve(), gpu_layers, ctx
         self.gen = {**self.GEN, **(gen or {})}
         self.system = system
+        self.parallel = parallel
         self.proc: subprocess.Popen | None = None
         self.port = 0
 
@@ -164,7 +168,7 @@ class LlamaServer:
         self.proc = subprocess.Popen(
             [str(LLAMA), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(self.port),
              *(["--fit", "on"] if self.gpu_layers is None else ["-ngl", str(self.gpu_layers)]),
-             "-c", str(self.ctx), "--no-webui"],
+             "-c", str(self.ctx), "-np", str(self.parallel), "--no-webui"],
             stdout=log, stderr=subprocess.STDOUT, creationflags=NOWIN, cwd=str(LLAMA.parent))
         t0 = time.time()
         while time.time() - t0 < timeout:
@@ -190,16 +194,36 @@ class LlamaServer:
         self.proc = None
 
     def chat(self, prompt: str, max_tokens: int = 512) -> str:
+        return self.chat_ex(prompt, max_tokens)[0]
+
+    def chat_ex(self, prompt: str, max_tokens: int = 512) -> tuple[str, str]:
+        """(번역, 끝난 이유). 출력을 실시간(stream)으로 받다가 같은 말을 8번 넘게 되풀이하면 바로 끊는다
+        (Qwen3-30B 실측: 요청 57%가 512토큰까지 되풀이, 출력 시간의 94%). 되풀이 부분은 전과 같이 한 번으로 줄인다.
+        끝난 이유: 'stop' 정상, 'loop' 되풀이로 끊음, 'length' 출력 한도에 닿음(잘렸을 수 있음)."""
         msgs = ([{"role": "system", "content": self.system}] if self.system else []) + [{"role": "user", "content": prompt}]
-        body = {"messages": msgs, "max_tokens": max_tokens,
+        body = {"messages": msgs, "max_tokens": max_tokens, "stream": True,
                 # Qwen 계열은 생각(thinking) 출력을 끈다. 템플릿에 없는 모델(Hy-MT3)은 무시한다
                 "chat_template_kwargs": {"enable_thinking": False},
                 **self.gen}                                   # 모델별 생성 설정(gpt-oss 는 chat_template_kwargs 로 추론 '낮음')
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions",
                                      data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=300) as r:
-            out = json.loads(r.read())["choices"][0]["message"]["content"].strip()
-        return clean_llm(out) if self.system else out
+        parts, reason, n = [], "stop", 0
+        with urllib.request.urlopen(req, timeout=300) as r:       # 연결을 닫으면 서버가 그 생성을 멈춘다
+            for raw in r:
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:") or line == "data: [DONE]":
+                    continue
+                ch = json.loads(line[5:])["choices"][0]
+                parts.append(ch.get("delta", {}).get("content") or "")
+                reason = ch.get("finish_reason") or reason
+                n += 1
+                if n % 16 == 0 and _LOOP.search("".join(parts)):
+                    reason = "loop"
+                    break
+        out = "".join(parts).strip()
+        if reason == "loop" and not self.system:
+            out = _LOOP.sub(r"\1", out)                         # 범용 모델은 clean_llm 이 줄인다
+        return (clean_llm(out) if self.system else out), reason
 
     def __enter__(self):
         self.start()
@@ -265,22 +289,52 @@ def split_proportional(text: str, weights: list[int], nospace: bool) -> list[str
     return parts
 
 
+def max_tokens_for(src: str) -> int:
+    """출력 한도: 원문 1글자당 6토큰(최소 160, 최대 512). 정상 번역은 이보다 훨씬 짧다(실측 60토큰 이하가 대부분)."""
+    return min(512, max(160, 6 * len(src)))
+
+
 def translate_segments(server: LlamaServer, segs: list[dict], target: str, context_lines: int = 3,
-                       progress=None, cancelled=lambda: False, opts: dict | None = None) -> None:
+                       progress=None, cancelled=lambda: False, opts: dict | None = None, parallel: int | None = None) -> None:
     """segs 각각에 'tr'(번역)과 'tr_flag'(의심 사유)를 채운다. 원문 'text' 는 건드리지 않는다.
     한 문장이 여러 줄로 나뉜 경우 문장 전체를 한 번 번역하고 줄 길이 비율로 나눠 담는다."""
     groups = sentence_groups(segs)
-    for g in groups:
-        if cancelled():
-            return
+    o = {**DEFAULT_OPTS, **(opts or {})}
+    n_par = max(1, parallel or getattr(server, "parallel", 1))
+
+    def one(g: list[int]) -> None:
+        # 앞 대사 문맥은 원문으로 주므로 묶음끼리 서로 기다릴 필요가 없다. 결과는 원래 줄 번호 자리에만 쓴다(순서·시각 고정)
         lines = [(segs[i].get("text") or "").strip() for i in g]
         lang = segs[g[0]].get("lang") or ""
         src = ("" if lang in NOSPACE else " ").join(lines)
         ctx = [x["text"] for x in segs[max(0, g[0] - context_lines):g[0]] if x.get("text")]
-        o = {**DEFAULT_OPTS, **(opts or {})}
-        out = server.chat(build_prompt(src, target, ctx, {**o, "src": lang})) if src else ""
+        out, reason = server.chat_ex(build_prompt(src, target, ctx, {**o, "src": lang}), max_tokens_for(src)) if src else ("", "stop")
         flag = check(src, out, o["glossary"] if o["use_glossary"] else None, target, lang) if src else ""
+        if not flag and reason == "length":
+            flag = "출력 한도에 닿음(잘렸을 수 있음)"
         for i, part in zip(g, split_proportional(out, [len(t) for t in lines], target in NOSPACE)):
             segs[i]["tr"], segs[i]["tr_flag"] = (strip_period(part) if o["no_period"] else part), flag
-        if progress:
-            progress(g[-1] + 1, len(segs))
+
+    done_lines = 0
+    with ThreadPoolExecutor(n_par) as ex:
+        pending: dict = {}
+        it = iter(groups)
+        while True:
+            while len(pending) < n_par and not cancelled():          # 정지·일시정지는 여기(주 스레드)에서만 확인
+                g = next(it, None)
+                if g is None:
+                    break
+                pending[ex.submit(one, g)] = g
+            if not pending:
+                break
+            fin, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for f in fin:
+                g = pending.pop(f)
+                f.result()                                            # 번역 중 오류는 그대로 올린다
+                done_lines += len(g)
+                if progress:
+                    progress(done_lines, len(segs))
+            if cancelled():
+                for f in list(pending):                               # 이미 보낸 묶음은 끝까지 받는다(반쯤 쓴 줄이 없게)
+                    f.result()
+                return
