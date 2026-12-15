@@ -13,7 +13,8 @@ from pathlib import Path
 
 import psutil
 
-dist, out, media = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+dist, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()          # 자식 프로세스는 cwd=dist 에서 돌아 상대 경로가 어긋남
+media = [str(Path(m).resolve()) for m in sys.argv[3:]]
 out.mkdir(parents=True, exist_ok=True)
 py = dist / "runtime" / "python.exe"
 ROOT = Path(__file__).resolve().parent.parent
