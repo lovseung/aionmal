@@ -30,7 +30,7 @@ LANGS = [("ko", "한국어"), ("ja", "일본어"), ("zh", "중국어"), ("en", "
          ("de", "독일어"), ("ru", "러시아어"), ("pt", "포르투갈어"), ("it", "이탈리아어"), ("vi", "베트남어"), ("th", "태국어"),
          ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어"), ("tr", "터키어")]
 LANG_NAME = dict(LANGS)
-STAGE_NAME = {"paused": "일시정지됨", "extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "mt_load": "번역 모델 불러오는 중", "mt": "번역"}
+STAGE_NAME = {"paused": "일시정지됨", "extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "diar": "화자 분리", "mt_load": "번역 모델 불러오는 중", "mt": "번역"}
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 DARK = {"bg": "#14161C", "panel": "#1B1E27", "line": "#2A2E3A", "btn": "#2A2E3A", "btnh": "#343947", "btnl": "#353A49",
@@ -781,9 +781,11 @@ class Main(QMainWindow):
         self.ck_mark.setToolTip("잘 안 들려 확실하지 않은 구간 앞에 [?] 를 붙여 저장합니다. 끄면 표시 없이 저장합니다.")
         self.ck_mark.setChecked(self.settings.value("job/mark", "false") == "true")
         sl.addWidget(self.ck_mark)
-        self.ck_dialog = QCheckBox("저장할 때 짧은 대사 두 줄 합치기( - 표시)")
-        self.ck_dialog.setToolTip("<b>대화 두 줄 합치기</b><br>짧은 대사 두 줄을 한 자막에 ‘- ’를 붙여 합쳐 저장합니다.<br>"
-                                  "예)<br>00:02:39,840 --> 00:02:41,315<br>- 응, 여기<br>- 그래")
+        self.ck_dialog = QCheckBox("화자 구분: 화자가 바뀌는 짧은 대사는 ‘- ’ 대화 자막으로")
+        self.ck_dialog.setToolTip("<b>화자 구분(대화 자막)</b><br>인식할 때 화자 분리 모델로 누가 말하는지 나누고(표의 ‘화자’ 칸),<br>"
+                                  "저장할 때 <b>화자가 서로 다른</b> 짧은 대사 두 줄만 한 자막에 합쳐 각 줄 앞에 ‘- ’를 붙입니다.<br>"
+                                  "한 사람이 이어 말하거나 화자가 확실하지 않은 줄은 합치지 않습니다. 원문·번역 파일의 구조가 같습니다.<br>"
+                                  "화자는 표의 ‘화자’ 칸이나 오른쪽 클릭 메뉴에서 직접 고칠 수 있습니다(되돌리기 가능).")
         self.ck_dialog.setChecked(self.settings.value("job/dialog", "false") == "true")
         sl.addWidget(self.ck_dialog)
         for cb, key in ((self.cb_src, "job/src"), (self.cb_tgt, "job/tgt"), (self.cb_dev, "job/device")):
@@ -1790,6 +1792,7 @@ class Main(QMainWindow):
                 "src": self.cb_src.currentData() or (d["lang"] if mode == "mt" else None), "tgt": tgt or None,
                 "asr": models.CATALOG[asr_key]["engine"] if asr_key else "qwen", "asr_key": asr_key, "mt_key": mt_key,
                 "aligner": self.ck_align.isChecked() and self.ck_align.isEnabled(), "device": self.cb_dev.currentData(),
+                "diarize": self.ck_dialog.isChecked(),
                 "mt_model": str(models.path(mt_key)) if mt_key else "", "work": str(paths.CACHE / "work"),
                 "mt_opts": prompt_ui.load_opts(), "stop_file": str(paths.CACHE / "job.stop"),
                 "pause_file": str(paths.CACHE / "job.pause")}

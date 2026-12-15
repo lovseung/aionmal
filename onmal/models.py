@@ -70,12 +70,18 @@ CATALOG: dict[str, dict] = {
                    "role": "음성 인식(14개 언어, 들은 그대로)", "repo": "CohereLabs/cohere-transcribe-2.0",
                    "dir": "cohere-transcribe-2.0", "check": "model.safetensors", "size": "4.1GB", "license": "Apache 2.0",
                    "note": "한·일·중·영·불 등 14개 언어. 단어 시각을 스스로 냄(정렬기 불필요). 별도 transformers 5.27 사용"},
+    "diar": {"kind": "diar", "name": "pyannote speaker-diarization-community-1", "short": "화자 분리",
+             "role": "화자 구분(대화 ‘- ’ 자막)", "repo": "pyannote-community/speaker-diarization-community-1",
+             "dir": "speaker-diarization-community-1", "check": "config.yaml",
+             "files": ["*.yaml", "embedding/*", "plda/*", "segmentation/*", "README.md"], "size": "32MB",
+             "license": "CC-BY-4.0 (출처: pyannote, 상업 이용 가능)",
+             "note": "누가 말하는지 나눔. 2026-12-15 비교 시험(남녀 섞인 대화 261쌍)에서 정확도 89.7%, 하이픈 잘못 붙임 0건"},
 }
 
-DEFAULTS = ["qwen-asr", "qwen-aligner", "gemma4-12b"]          # 첫 실행 때 받기를 권하는 모델
+DEFAULTS = ["qwen-asr", "qwen-aligner", "gemma4-12b", "diar"]          # 첫 실행 때 받기를 권하는 모델
 # 배포 파일에 넣는 모델(설치 직후 인터넷 없이 동작). 큰 번역 모델은 '모델' 창에서 받는다(전부 넣으면 약 100GB).
 # 빌드할 때 환경변수 ONMAL_BUNDLE=all 이면 배포 가능한(no_bundle 아님) 모델을 모두 넣는다.
-BUNDLE = ["qwen-asr", "qwen-aligner", "whisper-turbo", "hy-mt3-7b", "gemma4-12b", "cohere-asr"]
+BUNDLE = ["qwen-asr", "qwen-aligner", "whisper-turbo", "hy-mt3-7b", "gemma4-12b", "cohere-asr", "diar"]
 # 처음 고르는 번역 모델: 48문장 비교에서 7B 보다 정확·자연스러움(사용자 결정 2026-12-15)
 DEFAULT_MT = "gemma4-12b"
 

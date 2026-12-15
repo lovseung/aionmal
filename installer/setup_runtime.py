@@ -77,6 +77,11 @@ if __name__ == "__main__":
     if nodeps.exists():
         subprocess.run([str(RT / "python.exe"), "-m", "pip", "install", "--no-deps", "--no-warn-script-location", "-r", str(nodeps)],
                        check=True, env=pip_env())
+    # 화자 분리(pyannote.audio): 그대로 설치하면 torch 를 올리므로 실제 설치 결과를 고정한 목록을 의존성 없이 설치
+    diar = ROOT / "requirements-diar.txt"
+    if diar.exists():
+        subprocess.run([str(RT / "python.exe"), "-m", "pip", "install", "--no-deps", "--no-warn-script-location", "-r", str(diar)],
+                       check=True, env=pip_env())
     # Cohere Transcribe 2.0: transformers 5.27 을 별도 폴더에(Qwen 은 4.57.6 이 필요해 같은 곳에 둘 수 없음)
     extra = RT / "extra" / "cohere"
     py = [str(RT / "python.exe"), "-m", "pip", "install", "--no-deps", "--no-warn-script-location", "--upgrade"]
