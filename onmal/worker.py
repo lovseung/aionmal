@@ -68,6 +68,18 @@ def run(job: dict) -> dict:
         if job.get("snap", True):
             moved = asr.snap_to_speech(segs, asr.load_wav(str(wav)))
             emit(t="log", msg=f"자막 시작을 음성 파형에 맞춤: {moved}줄 조정")
+        if job.get("diarize"):
+            from . import diarize
+            if not diarize.available():
+                emit(t="log", msg="화자 분리 모델이 없어 화자 구분을 건너뜁니다(모델 창에서 ‘화자 분리’ 받기).")
+            else:
+                emit(t="stage", stage="diar")
+                t0 = time.time()
+                n_spk, n_set = diarize.run(str(wav), segs, device=job.get("device", "auto"))
+                emit(t="log", msg=f"화자 분리 {time.time() - t0:.1f}초: 화자 {n_spk}명, 화자가 확실한 줄 {n_set}/{len(segs)}개"
+                     " (확실하지 않은 줄은 비워 두고 하이픈을 붙이지 않음)")
+            if stopped():
+                raise Stopped
         result = {"segments": segs, "lang": lang}
         emit(t="partial", **result)
 
@@ -101,6 +113,17 @@ def selftest(key: str) -> dict:
     t0 = time.time()
     m = models.CATALOG[key]
     kind = m["kind"]
+    if kind == "diar":                      # 한 사람이 말하는 시험 음성 → 화자 1명이어야 함
+        from . import diarize
+        segs = [{"start": 0.0, "end": 1.0}, {"start": 1.8, "end": 3.5}]
+        n_spk, n_set = diarize.run(wav, segs)
+        out = f"화자 {n_spk}명 {[s['spk'] for s in segs]}" if n_spk == 1 else ""
+        detail = out or f"화자 {n_spk}명(1명이어야 함)"
+        ok = bool(out)
+        emit(t="log", msg=f"자체 점검 {m['name']}: {'통과' if ok else '실패'} ({time.time() - t0:.0f}초) {detail}")
+        if not ok:
+            raise RuntimeError(f"{m['name']} 자체 점검 실패: {detail}")
+        return {"segments": [], "lang": "", "selftest": {"key": key, "ok": ok, "out": out}}
     if kind == "mt":
         with LlamaServer(models.path(key), gpu_layers=None if m.get("fit") else 99, gen=m.get("gen"),
                          system=SYSTEM_LLM if m.get("engine") == "llm" else "") as srv:

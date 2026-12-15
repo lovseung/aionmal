@@ -30,9 +30,29 @@ def test_vtt_header_and_dot():
 
 def test_merge_dialog_pairs_short_lines():
     from onmal.subtitle import merge_dialog, to_srt
-    segs = [{"start": 159.84, "end": 160.5, "text": "응, 여기"}, {"start": 160.8, "end": 161.315, "text": "그래"},
-            {"start": 170.0, "end": 175.0, "text": "아주 긴 대사라서 두 줄로 합치면 읽기 어려운 문장입니다"}]
+    segs = [{"start": 159.84, "end": 160.5, "text": "응, 여기", "tr": "Yes, here", "spk": "A"},
+            {"start": 160.8, "end": 161.315, "text": "그래", "tr": "Okay", "spk": "B"},
+            {"start": 170.0, "end": 175.0, "text": "아주 긴 대사라서 두 줄로 합치면 읽기 어려운 문장입니다", "spk": "A"}]
     m = merge_dialog(segs, "text")
     assert len(m) == 2 and m[0]["text"] == "- 응, 여기\n- 그래" and m[0]["end"] == 161.315
+    assert m[0]["tr"] == "- Yes, here\n- Okay"                 # 원문·번역 같은 구조
+    assert [x["start"] for x in merge_dialog(segs, "tr")] == [x["start"] for x in m]
     assert segs[0]["text"] == "응, 여기"            # 원본은 그대로
     assert "00:02:39,840 --> 00:02:41,315\n- 응, 여기\n- 그래" in to_srt(m)
+
+
+def test_merge_dialog_needs_known_different_speakers():
+    from onmal.subtitle import merge_dialog
+    a = {"start": 0.0, "end": 1.0, "text": "응"}
+    b = {"start": 1.2, "end": 2.0, "text": "그래"}
+    assert len(merge_dialog([{**a, "spk": "A"}, {**b, "spk": "A"}], "text")) == 2       # 같은 화자 → 하이픈 없음
+    assert len(merge_dialog([{**a, "spk": "A"}, {**b, "spk": ""}], "text")) == 2        # 불확실 → 하이픈 없음
+    assert len(merge_dialog([a, b], "text")) == 2                                        # 화자 정보 없음
+
+
+def test_diarize_assign_rules():
+    from onmal.diarize import assign
+    segs = [{"start": 0.0, "end": 2.0}, {"start": 2.0, "end": 4.0}, {"start": 4.0, "end": 6.0}, {"start": 9.0, "end": 10.0}]
+    turns = [(0.0, 2.1, 5), (2.1, 4.0, 7), (4.0, 5.0, 5), (5.0, 6.0, 7)]
+    assign(segs, turns)
+    assert [s["spk"] for s in segs] == ["A", "B", "", ""]     # 처음 나온 순서로 A,B / 두 사람 섞임·말 없음 → 빈 값
