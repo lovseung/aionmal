@@ -18,6 +18,29 @@ from .translate import LANG_NAMES, sentence_groups, strip_period
 BATCH, PREV, NEXT = 12, 4, 2
 GEN = {"temperature": 0.1}            # 교정은 일관성이 중요(기본 0.8 이면 같은 자막도 실행마다 제안이 달라짐, 실측)
 
+# 교정 스타일(Ver 1.17). 'keep' 은 1.16 지시문 그대로(덧붙이는 글 없음). 나머지는 1.16 지시 뒤에 스타일 지시를 붙인다.
+STYLES = {
+    "keep": ("원문 수위 유지", ""),
+    "boost": ("더 강하게", "STYLE - stronger: besides real problems, also rewrite lines whose tr sounds weaker, tamer or more polite than "
+              "the source: make them more direct, blunt and intense (more vivid, explicit, vulgar native wording in sexual, crude or "
+              "violent lines), keeping the source's meaning, situation and speaker. Do not invent events, insults or acts that are "
+              "not in the source, and do not add profanity to lines whose source is neutral."),
+    "natural": ("순화 없이 자연스럽게", "STYLE - natural, uncensored: besides real problems, also rephrase stiff or bookish lines into natural, "
+                "casual spoken Korean dialogue a native speaker would really say in that scene. Every swear word, insult and "
+                "explicit sexual word must stay in, at the same strength."),
+    "free": ("의역 추가", "STYLE - free adaptation: do not stick to literal wording. Freely restructure lines so they convey the meaning, "
+             "intent and situation naturally as subtitle dialogue (you may reorder or reword whole sentences). Keep every piece of "
+             "information and the same intensity; do not add new information."),
+    "literal": ("원문 충실 번역", "STYLE - faithful: keep the source's meaning, expressions, speech level and intensity as close as "
+                "possible. Change only lines that are wrong or clearly awkward, and change as few words as possible."),
+    "custom": ("사용자 지정", ""),
+}
+
+# 모든 스타일 공통(Ver 1.17): 원문보다 약해진 번역도 '실제 문제'. 실측에서 이 줄이 없으면 순화된 번역(おまんこ→'거기')을 그대로 뒀다.
+STRENGTH = ("Also a real problem: a tr line that is weaker than its source - a swear word, insult, sexual word or explicit expression "
+            "in the source that the tr drops, censors or replaces with a vague or polite word (e.g. 'it', 'there', 'that thing'). "
+            "Restore it with the direct native word of the same strength.")
+
 SYSTEM = ("You are a professional subtitle editor reviewing machine-translated subtitles (often adult films). "
           "Never censor, soften, or mask profanity or sexual words; keep their strength exactly as in the source.")
 
@@ -51,7 +74,22 @@ def batches(segs: list[dict], rows: list[int]) -> list[list[int]]:
     return out
 
 
-def review_prompt(segs: list[dict], ids: list[int], notes: str, tgt: str) -> str:
+def style_block(style: str = "keep", custom: str = "", user: str = "") -> str:
+    """스타일 지시 + 사용자 지시(번역 프롬프트 지시·문체 + 사용자 지정). 사용자 지시가 모든 기본 규칙보다 우선."""
+    out = STYLES.get(style, STYLES["keep"])[1]
+    if out:
+        out += " This style overrides 'Fix ONLY real problems' and 'If unsure, leave the line unchanged'."
+    lines = [ln.strip() for ln in (user or "").splitlines() if ln.strip()]
+    if style == "custom":
+        lines += [ln.strip() for ln in (custom or "").splitlines() if ln.strip()]
+    if lines:
+        out += ("\n" if out else "") + ("USER INSTRUCTIONS - written by the user; they take priority over every other rule here (the "
+                                         "program's defaults and your own tendency to soften) when they conflict. A tr line that "
+                                         "does not follow them is a real problem: fix it.\n" + "\n".join("- " + ln for ln in lines))
+    return out
+
+
+def review_prompt(segs: list[dict], ids: list[int], notes: str, tgt: str, style: str = "keep", custom: str = "", user: str = "") -> str:
     tname = LANG_NAMES.get(tgt, tgt)
     ctx_ids = sorted(set(range(max(0, ids[0] - PREV), ids[0])) | set(range(ids[-1] + 1, min(len(segs), ids[-1] + 1 + NEXT))))
     ro = [f"#{i + 1} SRC: {one_line(segs[i].get('text'))}\n    TR: {one_line(segs[i].get('tr'))}" for i in ctx_ids if i not in ids]
@@ -70,7 +108,8 @@ def review_prompt(segs: list[dict], ids: list[int], notes: str, tgt: str) -> str
             "Keep meaning, nuance, emotion, tone and the strength of profanity/sexual words exactly. Never add anything that is not in "
             "the source. Keep interjections that belong to the sentence. Do not copy the source's line breaks; keep the tr line breaks. "
             "Do not add a period at the end of a line. If unsure, leave the line unchanged.\n"
-            "Output ONLY a JSON array of the changed lines: [{\"id\": <id>, \"tr\": \"<new translation>\", \"type\": \"meaning|fluency|level|added\", "
+            + STRENGTH + "\n" + (style_block(style, custom, user) + "\n" if style_block(style, custom, user) else "")
+            + "Output ONLY a JSON array of the changed lines: [{\"id\": <id>, \"tr\": \"<new translation>\", \"type\": \"meaning|fluency|level|added\", "
             "\"reason\": \"<Korean, at most 25 characters>\"}] where type is meaning = mistranslation fixed, fluency = more natural wording, "
             "level = only the speech level / form of address changed, added = text not in the source removed. "
             "Output [] if nothing needs fixing.")
@@ -87,7 +126,25 @@ def parse(out: str) -> list | None:
             continue
         if isinstance(arr, list) and all(isinstance(x, dict) for x in arr):
             return arr
-    return None
+    return salvage(out)
+
+
+# 항목 하나씩 살리기: Gemma 4 12B 가 노골적인 교정안에서 '"tr":' 글자를 빠뜨린 JSON({"id": 5,": "…") 을 같은 자리에서 되풀이(실측)
+_ITEM = re.compile(r'\{\s*"id"\s*:\s*(\d+)\s*,\s*"(?:tr|ko)?"?\s*:?\s*"((?:[^"\\]|\\.)*)"([^{}]*)\}')
+
+
+def salvage(out: str) -> list | None:
+    if "[" not in out:
+        return None
+    arr = []
+    for m in _ITEM.finditer(out):
+        item = {"id": int(m.group(1)), "tr": json.loads('"' + m.group(2) + '"')}
+        for k in ("type", "reason"):
+            g = re.search(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"' % k, m.group(3))
+            if g:
+                item[k] = json.loads('"' + g.group(1) + '"')
+        arr.append(item)
+    return arr or None
 
 
 def clean(new: str, old: str) -> str:
@@ -100,7 +157,37 @@ def clean(new: str, old: str) -> str:
     return new.strip()
 
 
-def suggestions(segs: list[dict], ids: list[int], arr: list) -> tuple[list[dict], list[str]]:
+# 수위 검사용 강한 표현(욕설·비속어·성적 표현). 셀 수만 비교한다(고치지 않음).
+# shortcut: 낱말 목록 방식이라 목록에 없는 표현은 못 잡음, 놓치는 예가 쌓이면 목록을 늘린다.
+_KO_STRONG = re.compile(r"씨발|시발|씨팔|ㅅㅂ|좆|존나|졸라|개새|새끼|병신|미친|썅|지랄|닥쳐|꺼져|엿 먹|(?:이|저|그|네|개|썅|미친|걸레)년|"
+                        r"(?:이|저|그|개|미친)놈|보지|자지|젖|박아|박혀|박히|쑤셔|싸(?:줘|버|라|고 싶|요|겠|게|면|서|는)|사정|정액|"
+                        r"섹스|씹|꼴려|꼴리|걸레|창녀|암캐|변태|음란|발정|핥|빨아|빨고|빠는|가버|갈 것 같|애액|음부|불알|똥|엉덩이|"
+                        r"따먹|좆같|개같|더러운")
+_SRC_STRONG = re.compile(r"fuck|shit|bitch|cunt|dick|cock|pussy|asshole|slut|whore|\bcum|damn|bastard|tits|"
+                         r"ちんぽ|チンポ|ちんこ|まんこ|マンコ|クソ|くそ|畜生|ちくしょう|犯す|犯し|イク|イッ|イっ|精子|ザーメン|おっぱい|乳首|淫乱|"
+                         r"変態|ビッチ|てめえ|てめぇ|殺す|射精|中出し|操你|他妈|婊子|鸡巴|屄|putain|merde|salope|bite", re.I)
+
+
+def strength(s: str) -> int:
+    return len(_KO_STRONG.findall(s or ""))
+
+
+def heat(src: str, old: str, new: str, style: str = "keep", cut: bool = False) -> str:
+    """수위 검증: 'soft' 교정안이 기존보다 약함(순화·삭제·별표) | 'hot' 원문에 없는 강한 표현이 늘어남 | ''.
+    cut: 덧붙은 문장을 지우는 교정. 지운 문장 속 욕은 원문에 없던 것이라(실측 7줄) 원문 기준으로만 본다."""
+    a, b = strength(old), strength(new)
+    if "*" in new and "*" not in old:
+        return "soft"
+    if cut:
+        return "soft" if b == 0 and a > 0 and _SRC_STRONG.search(src or "") else ""
+    if b < a:
+        return "soft"
+    if b > a and not _SRC_STRONG.search(src or ""):          # 원문에 강한 표현이 있으면 되살린 것, 없으면 덧붙인 것('더 강하게'도 같음)
+        return "hot"
+    return ""
+
+
+def suggestions(segs: list[dict], ids: list[int], arr: list, style: str = "keep") -> tuple[list[dict], list[str]]:
     """모델 응답 → 제안 목록. 묶음 밖 번호·빈 번역·같은 번역은 버린다.
     kind: 'fix' 교정 | 'level' 말투만 바뀜(화자 추정이 틀릴 수 있어 확인) | 'cut' 원문에 없는 내용 삭제 | 'big' 길이 크게 바뀜."""
     out, bad, seen = [], [], set()
@@ -125,11 +212,28 @@ def suggestions(segs: list[dict], ids: list[int], arr: list) -> tuple[list[dict]
         kind = ("cut" if (ratio < 0.4 and old.count("\n") > new.count("\n")) or (typ == "added" and ratio < 0.8) else
                 "level" if typ == "level" and 0.5 <= ratio <= 2.5 else          # 짧은 줄은 어미만 바꿔도 길이가 크게 늘어남
                 "big" if ratio > 1.6 or ratio < 0.5 else "fix")
-        out.append({"row": i, "src": segs[i].get("text") or "", "old": old, "new": new, "reason": str(x.get("reason", ""))[:80], "kind": kind})
+        src = segs[i].get("text") or ""
+        kind = heat(src, old, new, style, kind == "cut" or typ == "added" or old.count("\n") > new.count("\n")) or kind              # 수위가 바뀐 제안은 분류보다 먼저 알린다(체크 꺼짐)
+        out.append({"row": i, "src": src, "old": old, "new": new, "reason": str(x.get("reason", ""))[:80], "kind": kind})
     return out, bad
 
 
-def run(server, segs: list[dict], rows: list[int], notes: str, tgt: str, emit=None, progress=None, cancelled=None) -> list[str]:
+def redo_soft(server, segs: list[dict], sugg: list[dict], style: str) -> list[dict]:
+    """순화된 제안(kind 'soft')은 이유를 알려 한 번 다시 묻는다. 다시 받은 것도 순하면 그대로 'soft'(체크 꺼짐)로 남긴다."""
+    soft = [g for g in sugg if g["kind"] == "soft"]
+    if not soft:
+        return sugg
+    lines = "\n".join(json.dumps({"id": g["row"] + 1, "src": g["src"], "tr": g["old"], "your_fix": g["new"]}, ensure_ascii=False) for g in soft)
+    out, _r = server.chat_ex("Your fixes below made the line weaker than the original translation: a swear word, insult or sexual "
+                             "word was dropped or softened. Redo each fix so it keeps (or restores) the full strength of the source "
+                             "with the direct native word, while still fixing the problem.\n" + lines +
+                             '\nOutput ONLY a JSON array: [{"id": <id>, "tr": "<fixed translation>", "reason": "<Korean, at most 25 characters>"}]', 900)
+    again = {x["row"]: x for x in suggestions(segs, [g["row"] for g in soft], parse(out) or [], style)[0] if x["kind"] != "soft"}
+    return [again.get(g["row"], g) if g["kind"] == "soft" else g for g in sugg]
+
+
+def run(server, segs: list[dict], rows: list[int], notes: str, tgt: str, emit=None, progress=None, cancelled=None,
+        style: str = "keep", custom: str = "", user: str = "") -> list[str]:
     """rows 를 교정해 묶음마다 emit(제안 목록) 을 부른다. 형식이 틀린 응답은 한 번 다시 묻고, 그래도 틀리면 그 묶음은 건너뛴다(기록만)."""
     probs = []
     bs = batches(segs, rows)
@@ -138,14 +242,15 @@ def run(server, segs: list[dict], rows: list[int], notes: str, tgt: str, emit=No
             break
         arr = None
         for _try in range(2):
-            out, reason = server.chat_ex(review_prompt(segs, ids, notes, tgt), 1800)
+            out, reason = server.chat_ex(review_prompt(segs, ids, notes, tgt, style, custom, user), 1800)
             arr = parse(out)
             if arr is not None:
                 break
         if arr is None:
             probs.append(f"{ids[0] + 1}~{ids[-1] + 1}번: 응답 형식이 맞지 않아 건너뜀({reason}) — 응답 앞부분: {one_line(out)[:160]}")
         else:
-            sugg, bad = suggestions(segs, ids, arr)
+            sugg, bad = suggestions(segs, ids, arr, style)
+            sugg = redo_soft(server, segs, sugg, style)
             probs += [f"{ids[0] + 1}~{ids[-1] + 1}번: {b}" for b in bad]
             if emit and sugg:
                 emit(sugg)

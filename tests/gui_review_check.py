@@ -87,6 +87,20 @@ dlg = ReviewDialog(w, None)
 dlg.show()
 ok("교정 모델 목록에 지시를 따르는 모델만(Hy-MT3 없음), 기본 Gemma 4 12B",
    dlg.cb_model.count() > 0 and dlg.cb_model.findData("hy-mt3-7b") < 0 and dlg.cb_model.currentData() == "gemma4-12b", dlg.cb_model.currentData())
+ok("교정 스타일 6개, 기본 ‘원문 수위 유지’, 사용자 지정 칸은 꺼져 있음",
+   dlg.cb_style.count() == 6 and dlg.cb_style.currentData() == "keep" and not dlg.ed_custom.isEnabled())
+from onmal import prompt_ui  # noqa: E402
+_lo = prompt_ui.load_opts
+prompt_ui.load_opts = lambda: {**_lo(), "instructions": "‘응’은 번역하지 말 것", "style": "거친 반말"}
+dlg.cb_style.setCurrentIndex(dlg.cb_style.findData("custom"))
+dlg.ed_custom.setText("남자 대사는 짧게")
+sa = dlg.style_args()
+ok("사용자 지정을 고르면 칸이 켜지고, 번역 지시문·문체·사용자 지정이 교정에 넘어감",
+   dlg.ed_custom.isEnabled() and sa["style"] == "custom" and sa["custom"] == "남자 대사는 짧게"
+   and "‘응’은 번역하지 말 것" in sa["user"] and "Style: 거친 반말" in sa["user"], str(sa))
+ok("고른 스타일을 파일에 기억", w.files[p].get("review_style") == "custom" and w.files[p].get("review_custom") == "남자 대사는 짧게")
+prompt_ui.load_opts = _lo
+dlg.cb_style.setCurrentIndex(dlg.cb_style.findData("keep"))
 sec = run(dlg, "notes")
 notes = dlg.notes.toPlainText()
 ok(f"AI 문맥 정리 초안 만듦({sec:.0f}초)", len(notes) > 20, notes[:160].replace("\n", " / "))
