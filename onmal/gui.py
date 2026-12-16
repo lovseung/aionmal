@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QProcess
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPen, QPixmap, QUndoGroup, QUndoStack
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyledItemDelegate,
+                               QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyledItemDelegate,
                                QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from . import edit, media, models, paths, prompt_ui, subtitle, update
@@ -82,6 +83,7 @@ QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
 QScrollBar::handle:horizontal {{ background: {scroll}; border-radius: 4px; min-width: 24px; }}
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none; border: none; width: 0; height: 0; }}
 QSplitter::handle {{ background: transparent; }}
+QSplitter::handle:hover {{ background: {accent}; }}
 QToolTip {{ background: {btn}; color: {text}; border: 1px solid {btnl}; padding: 4px; }}
 QMenu {{ background: {panel}; border: 1px solid {btnl}; }}
 QMenu::item:selected {{ background: {sel}; }}
@@ -649,7 +651,7 @@ class Main(QMainWindow):
         self.hits: list[int] = []
         self.job_before: dict | None = None
         self.range = (-1.0, -1.0)
-        self.out_dir = self.settings.value("job/out_dir", str(paths.DEFAULT_OUT))
+        self.out_dir = self.settings.value("job/out_dir", "") or ""    # 비어 있으면 원본 파일과 같은 폴더(기본)
         self._build()
         self.theme = "dark"
         self.paused = False
@@ -660,12 +662,15 @@ class Main(QMainWindow):
             self.restoreGeometry(g)
         else:
             self.resize(1380, 860)
-        s = self.settings.value("window/split3")
+        self.default_cols = self.table.horizontalHeader().saveState()
+        for k, sp in self.splits.items():
+            s = self.settings.value(f"window/{k}")
+            if s:
+                sp.restoreState(s)
+        s = self.settings.value("window/table_cols")
         if s:
-            self.split.restoreState(s)
-        s = self.settings.value("window/split_pv")
-        if s:
-            self.pv_split.restoreState(s)
+            self.table.horizontalHeader().restoreState(s)
+        self.update_out_tip()
         QTimer.singleShot(0, self.ensure_on_screen)
         QGuiApplication.instance().screenRemoved.connect(lambda *_: QTimer.singleShot(300, self.ensure_on_screen))
         self.gpu_timer = QTimer(self)
@@ -708,6 +713,8 @@ class Main(QMainWindow):
         hl.addWidget(badge)
         sub = QLabel("음성인식 · 자동번역 · 자막")
         sub.setObjectName("sub")
+        sub.setMinimumWidth(0)                             # 좁은 화면에서는 이 설명 문구가 먼저 줄어든다(창 최소 너비를 붙잡지 않게)
+        sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         hl.addSpacing(8)
         hl.addWidget(sub)
         hl.addStretch()
@@ -722,6 +729,8 @@ class Main(QMainWindow):
                               ("모델", "<b>모델 관리</b> (Ctrl+M)<br>모델 내려받기·사용 설정·무결성 검사.<br>예) 고급 번역용 Hy-MT3-30B 받기", self.open_models),
                               ("업데이트", "<b>업데이트</b><br>프로그램·AI 모델의 새 버전을 확인하고 고른 것만 설치합니다.", self.open_update),
                               ("스킨", "<b>스킨</b><br>배경 사진, 맞춤 방식, 패널 투명도·어둡게·흐림을 정합니다.", self.open_skin),
+                              ("배치", "<b>화면 배치 초기화</b><br>끌어서 바꾼 영역 크기(왼쪽·가운데·오른쪽 칸, 표·편집 영역, 재생·파형, "
+                                       "진행 기록)와 표 칸 너비를 처음 배치로 되돌립니다.", self.reset_layout),
                               ("테마", "<b>테마</b><br>다크/라이트 전환", self.toggle_theme),
                               ("정보", "<b>정보</b><br>버전·라이선스 정보", self.about)):
             b = QPushButton(text)
@@ -734,9 +743,25 @@ class Main(QMainWindow):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(14, 12, 14, 12)
         bl.setSpacing(10)
-        outer.addWidget(body, 1)
+        # 창이 화면보다 작아지면(낮은 해상도·모니터 변경) 영역을 자르거나 겹치지 않고 스크롤 막대로 보이게. 충분히 크면 전과 같음
+        self.body_scroll = QScrollArea()
+        self.body_scroll.setObjectName("bodyScroll")
+        self.body_scroll.setWidgetResizable(True)
+        self.body_scroll.setFrameShape(QFrame.NoFrame)
+        self.body_scroll.setStyleSheet("QScrollArea#bodyScroll, QScrollArea#bodyScroll > QWidget > QWidget { background: transparent; }")
+        self.body_scroll.viewport().setAutoFillBackground(False)
+        body.setAutoFillBackground(False)
+        self.body_scroll.setWidget(body)
+        outer.addWidget(self.body_scroll, 1)
         self.split = QSplitter(Qt.Horizontal)
-        bl.addWidget(self.split, 1)
+        work = QWidget()                                   # 위: 세 칸 + 실행 단추 / 아래: 진행·기록 — 사이 경계선으로 높이 조절
+        self.work_l = QVBoxLayout(work)
+        self.work_l.setContentsMargins(0, 0, 0, 0)
+        self.work_l.setSpacing(10)
+        self.work_l.addWidget(self.split, 1)
+        self.v_split = QSplitter(Qt.Vertical)
+        self.v_split.addWidget(work)
+        bl.addWidget(self.v_split, 1)
 
         # 왼쪽: 파일 + 설정
         left = QWidget()
@@ -756,7 +781,9 @@ class Main(QMainWindow):
             b.clicked.connect(fn)
             row.addWidget(b)
         fl.addLayout(row)
-        ll.addWidget(fc, 2)
+        self.left_split = QSplitter(Qt.Vertical)
+        self.left_split.addWidget(fc)
+        ll.addWidget(self.left_split, 1)
 
         sc, sl = card("② 설정")
 
@@ -821,7 +848,7 @@ class Main(QMainWindow):
         self.cb_asr.currentIndexChanged.connect(self.update_chips)
         self.cb_mt.currentIndexChanged.connect(self.update_chips)
         sl.addStretch()
-        ll.addWidget(sc, 3)
+        self.left_split.addWidget(sc)
         self.split.addWidget(left)
 
         # 가운데: 구간 표
@@ -864,14 +891,16 @@ class Main(QMainWindow):
             self.table.setColumnWidth(c, w)
         self.table.itemChanged.connect(self.on_edit)
         self.table.cellClicked.connect(self.on_row_click)
-        mcl.addWidget(self.table, 1)
+        self.mid_split = QSplitter(Qt.Vertical)
+        self.mid_split.addWidget(self.table)
+        mcl.addWidget(self.mid_split, 1)
         self.edp = EditPanel(ts, self.settings)
         self.edp.committed.connect(lambda: self.commit_panel())
         self.edp.nudged.connect(self.nudge_time)
         self.edp.splitRequested.connect(self.split_cursor)
         self.edp.mergeRequested.connect(lambda: (self.commit_panel(), self.merge_rows()))
         self.table.itemSelectionChanged.connect(self.load_panel)
-        mcl.addWidget(self.edp)
+        self.mid_split.addWidget(self.edp)
         ml.addWidget(mc)
         self.split.addWidget(mid)
         pc_, pcl = card("④ 재생", "줄을 누르면 그 대사부터 재생 · Space 재생/멈춤 · 아래 파형에서 시간 조절")
@@ -890,6 +919,7 @@ class Main(QMainWindow):
         tl.toggleRequested.connect(self.player.toggle)
         tl.scrubbing.connect(self.on_scrub)
         tl.timingPreview.connect(self.on_timing_preview)
+        tl.deleteRequested.connect(self.delete_from_wave)
         self.ph_base, self.ph_shown = (0, time.monotonic()), 0.0
         self.ph_timer = QTimer(self)
         self.ph_timer.setInterval(16)
@@ -900,13 +930,11 @@ class Main(QMainWindow):
         self.pv_split.addWidget(self.wave)
         self.pv_split.setStretchFactor(0, 3)
         self.pv_split.setStretchFactor(1, 1)
-        self.pv_split.setSizes([420, 150])
         pcl.addWidget(self.pv_split, 1)
         self.split.addWidget(pc_)
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)
         self.split.setStretchFactor(2, 1)
-        self.split.setSizes([270, 720, 470])
 
         # 실행 버튼
         act = QHBoxLayout()
@@ -954,13 +982,15 @@ class Main(QMainWindow):
         a = QAction("모두 저장 (출력 폴더)", self)
         a.triggered.connect(lambda: self.save_all(self.cur, ask=True))
         menu.addAction(a)
+        menu.addAction("출력 폴더 고르기…", self.pick_out)
+        menu.addAction("출력 폴더를 원본 파일 폴더로 (기본)", self.reset_out)
         self.b_save.setMenu(menu)
         for b in (self.b_asr, self.b_mt, self.b_all, self.b_queue):
             act.addWidget(b)
         act.addStretch()
         for b in (self.b_pause, self.b_stop, self.b_cancel, self.b_retry, self.b_out, self.b_save):
             act.addWidget(b)
-        bl.addLayout(act)
+        self.work_l.addLayout(act)
 
         # 진행·로그
         pc, pl = card("⑤ 진행")
@@ -979,10 +1009,21 @@ class Main(QMainWindow):
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(3000)
-        self.logbox.setFixedHeight(78)
+        self.logbox.setMinimumHeight(60)                   # 아래 경계선을 끌어 기록 칸 높이 조절
         self.logbox.setToolTip("작업 기록과 오류. logs 폴더에도 저장됩니다.")
         pl.addWidget(self.logbox)
-        bl.addWidget(pc)
+        self.v_split.addWidget(pc)
+        self.splits = {"split3": self.split, "split_pv": self.pv_split, "split_left": self.left_split,
+                       "split_mid": self.mid_split, "split_v": self.v_split}
+        for sp in self.splits.values():
+            sp.setChildrenCollapsible(False)               # 끝까지 끌어도 영역이 사라지지 않게(각 영역 최소 크기 유지)
+            sp.setHandleWidth(6)
+            sp.handle(1).setToolTip("끌어서 크기 조절 · 배치는 저장되어 다음 실행에도 유지됩니다(머리의 ‘배치’로 기본값).")
+        self.v_split.setStretchFactor(0, 1)
+        self.v_split.setStretchFactor(1, 0)
+        self.mid_split.setStretchFactor(0, 1)
+        self.mid_split.setStretchFactor(1, 0)
+        self.default_layout()
 
         for seq, fn in (("Ctrl+O", self.pick_files), ("Ctrl+R", lambda: self.start("asr")), ("Ctrl+T", lambda: self.start("mt")),
                         ("Ctrl+Return", lambda: self.start("all")), ("Escape", self.cancel), ("Ctrl+M", self.open_models),
@@ -1055,6 +1096,19 @@ class Main(QMainWindow):
 
     def toggle_theme(self):
         self.apply_theme("light" if self.theme == "dark" else "dark")
+
+    def default_layout(self):
+        """처음 배치(비율). 창 크기에 맞춰 늘어난다."""
+        for sp, sizes in ((self.split, [270, 720, 470]), (self.pv_split, [420, 150]), (self.left_split, [300, 450]),
+                          (self.mid_split, [520, 170]), (self.v_split, [640, 140])):
+            sp.setSizes(sizes)
+
+    def reset_layout(self):
+        self.default_layout()
+        self.table.horizontalHeader().restoreState(self.default_cols)
+        for k in [*self.splits, "table_cols"]:
+            self.settings.remove(f"window/{k}")
+        self.log("화면 배치를 처음 상태로 되돌렸습니다.")
 
     def ensure_on_screen(self):
         """모니터가 빠졌거나 해상도가 바뀌어 창이 화면 밖이면 주 모니터 안으로 옮긴다(Stacy LipSync AI 방식)."""
@@ -1496,6 +1550,14 @@ class Main(QMainWindow):
             for r in reversed(rows):
                 del segs[r]
         self.apply(fn, f"{len(rows)}줄 삭제", min(rows[0], len(self.segs()) - len(rows) - 1))
+
+    def delete_from_wave(self, r: int):
+        """파형에서 고른 자막 삭제: 표에서 고른 줄들 안에 있으면 그대로, 아니면 그 줄만 골라 표의 삭제와 같은 경로로."""
+        if not self.cur or self.proc or not 0 <= r < len(self.segs()):
+            return
+        if r not in self.sel_rows():
+            self.select_only(r)
+        self.delete_rows()
 
     def split_row(self, at_play: bool):
         rows = self.sel_rows()
@@ -1998,9 +2060,12 @@ class Main(QMainWindow):
     def export_audio(self):
         if not self.cur:
             return
-        default = media.free_name(Path(self.out_dir) / f"{Path(self.cur).stem}.edited.wav")
+        out = self.out_for(self.cur)
+        if out is None:
+            return
+        default = media.free_name(out / f"{Path(self.cur).stem}.edited.wav")
         f, _ = QFileDialog.getSaveFileName(self, "오디오 내보내기", str(default), "WAV (*.wav)")
-        if f:
+        if f and not self.is_source(f):
             self._bg(lambda: media.render_audio(self.cur, self.files[self.cur].get("audio_ops", []), media.free_name(Path(f))), "오디오 내보내기")
 
     def export_video(self, replace: bool):
@@ -2017,9 +2082,12 @@ class Main(QMainWindow):
                 return
             offset = ms / 1000
         ext = Path(self.cur).suffix.lower() if Path(self.cur).suffix.lower() in (".mp4", ".mkv", ".mov") else ".mkv"
-        default = media.free_name(Path(self.out_dir) / f"{Path(self.cur).stem}.{'newaudio' if replace else 'edited'}{ext}")
+        out = self.out_for(self.cur)
+        if out is None:
+            return
+        default = media.free_name(out / f"{Path(self.cur).stem}.{'newaudio' if replace else 'edited'}{ext}")
         f, _ = QFileDialog.getSaveFileName(self, "새 영상 저장(원본은 그대로)", str(default), f"*{ext}")
-        if f:
+        if f and not self.is_source(f):
             src, ops = self.cur, ([] if replace else self.files[self.cur].get("audio_ops", []))
             self._bg(lambda: media.remux_with_audio(src, ops, Path(f), new_audio, offset), "새 영상 만들기")
 
@@ -2301,11 +2369,50 @@ class Main(QMainWindow):
             self.run_job(job)
 
     # ---------- 저장 ----------
-    def pick_out(self):
-        d = QFileDialog.getExistingDirectory(self, "출력 폴더", self.out_dir)
+    def pick_out(self) -> bool:
+        d = QFileDialog.getExistingDirectory(self, "출력 폴더", self.out_dir or (str(Path(self.cur).parent) if self.cur else ""))
         if d:
             self.out_dir = d
             self.settings.setValue("job/out_dir", d)
+            self.update_out_tip()
+        return bool(d)
+
+    def is_source(self, f: str) -> bool:
+        """고른 저장 경로가 작업 중인 원본 파일이면 알리고 True(원본 덮어쓰기 방지)."""
+        if self.cur and Path(f).resolve() == Path(self.cur).resolve():
+            QMessageBox.warning(self, "저장", "원본 파일은 덮어쓸 수 없습니다. 다른 이름을 고르세요.")
+            return True
+        return False
+
+    def reset_out(self):
+        self.out_dir = ""
+        self.settings.remove("job/out_dir")
+        self.update_out_tip()
+        self.log("출력 폴더: 원본 파일과 같은 폴더(기본)")
+
+    def update_out_tip(self):
+        where = self.out_dir or "원본 파일과 같은 폴더(기본)"
+        self.b_out.setToolTip(f"<b>출력 폴더</b><br>지금: {where}<br>‘모두 저장’과 ‘목록 전체 처리’ 결과가 저장될 폴더입니다. "
+                              "한 번 고르면 다음 실행에도 유지됩니다.<br>‘저장’ 메뉴의 ‘출력 폴더를 원본 파일 폴더로’로 기본으로 되돌립니다.")
+
+    def out_for(self, path: str) -> Path | None:
+        """저장할 폴더. 지정한 폴더(없으면 원본 파일 폴더)가 없거나 쓸 수 없으면 알리고 다른 폴더를 고르게 한다. 취소하면 None."""
+        while True:
+            d = Path(self.out_dir) if self.out_dir else Path(path).parent
+            if self.out_dir and not d.exists():
+                try:
+                    d.mkdir(parents=True, exist_ok=True)      # 지정한 폴더가 지워졌으면 다시 만들어 본다(만들 수 없으면 아래에서 안내)
+                except OSError:
+                    pass
+            try:
+                with tempfile.TemporaryFile(dir=d):
+                    pass
+                return d
+            except OSError as e:
+                if QMessageBox.warning(self, "출력 폴더", f"출력 폴더를 쓸 수 없습니다.\n{d}\n({e.strerror or e})\n\n다른 폴더를 고를까요?",
+                                       QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes or not self.pick_out():
+                    self.log(f"저장 취소: 출력 폴더를 쓸 수 없음 ({d})")
+                    return None
 
     def save_one(self, which: str, ext: str):
         if not self.cur:
@@ -2315,9 +2422,12 @@ class Main(QMainWindow):
             QMessageBox.information(self, "번역 없음", "아직 번역하지 않았습니다.")
             return
         tag = {"text": d["lang"] or "orig", "tr": d.get("tgt") or "tr", "both": f"{d['lang']}+{d.get('tgt')}"}[which]
-        default = str(Path(self.out_dir) / f"{Path(self.cur).stem}.{tag}{ext}")
+        out = self.out_for(self.cur)
+        if out is None:
+            return
+        default = str(out / f"{Path(self.cur).stem}.{tag}{ext}")
         f, _ = QFileDialog.getSaveFileName(self, "저장", default, f"*{ext}")
-        if f:
+        if f and not self.is_source(f):
             subtitle.save(d["segments"], Path(f), which, self.ck_mark.isChecked(), self.ck_dialog.isChecked())
             self.log(f"저장: {f}")
 
@@ -2325,17 +2435,24 @@ class Main(QMainWindow):
         if not path or not self.files.get(path, {}).get("segments"):
             return
         d = self.files[path]
-        out = Path(self.out_dir)
-        out.mkdir(parents=True, exist_ok=True)
+        out = self.out_for(path)
+        if out is None:
+            return
         stem, mark, dlg = Path(path).stem, self.ck_mark.isChecked(), self.ck_dialog.isChecked()
-        saved = []
-        for ext in (".srt", ".vtt", ".txt"):
-            saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['lang'] or 'orig'}{ext}", "text", mark, dlg))
+        plan = [(out / f"{stem}.{d['lang'] or 'orig'}{ext}", "text", dlg) for ext in (".srt", ".vtt", ".txt")]
         if any(s.get("tr") for s in d["segments"]):
-            for ext in (".srt", ".vtt", ".txt"):
-                saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['tgt']}{ext}", "tr", mark, dlg))
-            saved.append(subtitle.save(d["segments"], out / f"{stem}.{d['lang']}+{d['tgt']}.srt", "both", mark))
-        (out / f"{stem}.onmal.json").write_text(json.dumps({"source": path, **d}, ensure_ascii=False, indent=1), encoding="utf-8")
+            plan += [(out / f"{stem}.{d['tgt']}{ext}", "tr", dlg) for ext in (".srt", ".vtt", ".txt")]
+            plan.append((out / f"{stem}.{d['lang']}+{d['tgt']}.srt", "both", False))
+        src = Path(path).resolve()
+        plan = [(media.free_name(f) if f.resolve() == src else f, w, g) for f, w, g in plan]   # 원본 파일은 절대 덮어쓰지 않음
+        js = out / f"{stem}.onmal.json"
+        old = [f.name for f, _w, _g in plan if f.exists()] + ([js.name] if js.exists() else [])
+        if ask and old and QMessageBox.question(
+                self, "덮어쓰기 확인", f"출력 폴더에 이미 있는 파일 {len(old)}개를 새 내용으로 덮어씁니다.\n{out}\n\n"
+                + "\n".join(old[:8]) + ("\n…" if len(old) > 8 else "") + "\n\n계속할까요?") != QMessageBox.Yes:
+            return
+        saved = [subtitle.save(d["segments"], f, w, mark, g) for f, w, g in plan]
+        js.write_text(json.dumps({"source": path, **d}, ensure_ascii=False, indent=1), encoding="utf-8")
         self.log(f"저장 {len(saved) + 1}개 → {out}")
         if ask:
             QMessageBox.information(self, "저장 완료", f"{len(saved) + 1}개 파일을 저장했습니다.\n{out}")
@@ -2357,8 +2474,9 @@ class Main(QMainWindow):
         self.player.mp.stop()
         st = self.settings
         st.setValue("window/geometry", self.saveGeometry())
-        st.setValue("window/split3", self.split.saveState())
-        st.setValue("window/split_pv", self.pv_split.saveState())
+        for k, sp in self.splits.items():
+            st.setValue(f"window/{k}", sp.saveState())
+        st.setValue("window/table_cols", self.table.horizontalHeader().saveState())
         self.flush_saves()
         st.sync()
         super().closeEvent(e)
