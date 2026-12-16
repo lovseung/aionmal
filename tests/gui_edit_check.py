@@ -231,17 +231,21 @@ times_before = [(x["start"], x["end"]) for x in w.files[p]["segments"]]
 QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(5.0)), yw))
 wait(600)
 ok("파형 클릭 → 영상 위치 이동(±60ms)", abs(mp.position() - 5000) <= 60 and abs(tl.pos - 5.0) < 0.06, f"{mp.position()}ms / 선 {tl.pos:.3f}")
-QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(5.0)), yw))
+X = lambda t, t0=0.0, span=20.0: int(round((t - t0) / span * tl.width()))   # noqa: E731  누른 순간 화면 기준 좌표(끄는 동안 파형이 움직이므로)
+QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(X(12.0), yw))
+p0 = tl.pos
 gaps = []
-for k in range(1, 15):                                        # 5초 → 12초까지 조금씩 끌기
-    QTest.mouseMove(tl, QPoint(int(tl.x_of(5.0 + k * 0.5)), yw))
+for k in range(1, 15):                                        # 마우스를 왼쪽으로 7초만큼 → 파형이 왼쪽으로 밀리고 시간은 앞으로 7초
+    QTest.mouseMove(tl, QPoint(X(12.0 - k * 0.5), yw))
     wait(120)
     gaps.append(abs(mp.position() / 1000 - tl.pos))
+want = p0 + (X(12.0) - X(5.0)) / tl.width() * 20.0
 ok("끄는 동안 영상 위치와 위치선이 일치(차이 0.1초 이하)", max(gaps) <= 0.1, f"최대 차이 {max(gaps):.3f}초")
-ok("끄는 동안 위치선이 마우스를 따라감", abs(tl.pos - 12.0) < 0.06, f"{tl.pos:.3f}")
-QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(12.0)), yw))
+ok("파형을 왼쪽으로 밀면 시간이 끈 거리만큼 앞으로(12 → 19초)", abs(tl.pos - want) < 0.01 and abs(want - 19.0) < 0.06, f"{tl.pos:.3f}")
+ok("끄는 동안 위치선은 누른 자리에 고정되고 파형이 움직임", abs(tl.x_of(tl.pos) - X(12.0)) <= 1 and abs(tl.t0 - 7.0) < 0.06, f"t0 {tl.t0:.3f}")
+QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(X(5.0), yw))
 wait(600)
-ok("놓은 자리에 영상 위치 유지(±60ms)", abs(mp.position() - 12000) <= 60 and abs(tl.pos - 12.0) < 0.06, f"{mp.position()}ms")
+ok("놓은 자리에 파형·영상 위치 유지(±60ms)", abs(mp.position() / 1000 - want) <= 0.06 and abs(tl.pos - want) < 0.01 and abs(tl.t0 - 7.0) < 0.06, f"{mp.position()}ms")
 ok("파형 끌기는 자막 시각·구간 선택을 바꾸지 않음",
    [(x["start"], x["end"]) for x in w.files[p]["segments"]] == times_before and tl.range == (-1.0, -1.0))
 tl.span, tl.t0 = 5.0, 30.0                                     # 확대 + 스크롤한 상태
@@ -250,25 +254,28 @@ wait(200)
 QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(32.5)), yw))
 wait(600)
 ok("확대·스크롤 상태에서도 정확한 위치(±60ms)", abs(mp.position() - 32500) <= 60, f"{mp.position()}ms")
-QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(33.0)), yw))
-QTest.mouseMove(tl, QPoint(tl.width() + 40, yw))               # 오른쪽 끝을 넘어 끌기 → 화면이 따라 넘어감
+xa, xb = X(33.0, 30.0, 5.0), X(34.5, 30.0, 5.0)
+QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(xa, yw))
+p0 = tl.pos
+QTest.mouseMove(tl, QPoint(xb, yw))                            # 오른쪽으로 1.5초만큼 → 시간은 뒤로 1.5초
 wait(300)
-ok("창 끝을 넘어 끌면 화면이 따라 이동", tl.t0 > 30.0 and abs(mp.position() / 1000 - tl.pos) <= 0.1, f"t0 {tl.t0:.2f}")
-QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(tl.width() + 40, yw))
+ok("확대 상태에서 끈 거리만큼 정확히 이동(33 → 31.5초)", abs(tl.pos - (p0 - (xb - xa) / tl.width() * 5.0)) < 0.01 and abs(tl.pos - 31.5) < 0.03
+   and abs(tl.t0 - 28.5) < 0.03 and abs(mp.position() / 1000 - tl.pos) <= 0.1, f"{tl.pos:.3f} t0 {tl.t0:.3f}")
+QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(xb, yw))
 wait(300)
 tl.span, tl.t0 = 20.0, 0.0
 mp.setPosition(5000)
 mp.play()
 wait(800)
-QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(8.0)), yw))
+QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(X(8.0), yw))
 wait(200)
 paused = mp.playbackState() != type(mp).PlaybackState.PlayingState
-QTest.mouseMove(tl, QPoint(int(tl.x_of(10.0)), yw))
+QTest.mouseMove(tl, QPoint(X(10.0), yw))
 wait(200)
-QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(10.0)), yw))
+QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(X(10.0), yw))
 wait(700)
 ok("재생 중 끌기: 끄는 동안 멈추고 놓으면 그 자리부터 이어 재생", paused and mp.playbackState() == type(mp).PlaybackState.PlayingState
-   and 10.0 <= mp.position() / 1000 <= 11.5, f"멈춤 {paused}, {mp.position()}ms")
+   and 6.0 <= mp.position() / 1000 <= 7.5, f"멈춤 {paused}, {mp.position()}ms")
 lag = []
 for _ in range(6):
     wait(250)
