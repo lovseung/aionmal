@@ -344,6 +344,8 @@ class Player(QWidget):
         self.mp.setPosition(int(sec * 1000))
         if play:
             self.mp.play()
+        elif self.mp.playbackState() == QMediaPlayer.StoppedState:
+            self.mp.pause()                              # 정지 상태(파일을 연 직후)에서는 위치를 옮겨도 화면이 안 바뀜 → 일시 멈춤으로 바꿔 그 자리 화면을 그림
 
     def jump(self, d: int):
         if not self.segs:
