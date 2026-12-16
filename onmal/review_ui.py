@@ -7,12 +7,13 @@ import difflib
 import html
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import models, review
 
-KIND = {"fix": "교정", "level": "말투 변경(화자 확인)", "cut": "원문에 없는 내용 삭제", "big": "길이 크게 바뀜(확인)"}
+KIND = {"fix": "교정", "level": "말투 변경(화자 확인)", "cut": "원문에 없는 내용 삭제", "big": "길이 크게 바뀜(확인)",
+        "soft": "수위 낮아짐(순화·삭제 의심)", "hot": "원문에 없는 강한 표현(확인)"}
 
 
 def review_models() -> list[str]:
@@ -42,8 +43,9 @@ class Job(QThread):
     prog = Signal(int, int)
     ended = Signal(list, str)          # 문제 목록, 오류('' = 정상)
 
-    def __init__(self, task: str, key: str, segs: list[dict], rows: list[int], notes: str, tgt: str):
+    def __init__(self, task: str, key: str, segs: list[dict], rows: list[int], notes: str, tgt: str, style: dict | None = None):
         super().__init__()
+        self.style = style or {}
         self.task, self.key, self.segs, self.rows, self.notes, self.tgt = task, key, segs, rows, notes, tgt
         self.stop = False
 
@@ -62,7 +64,7 @@ class Job(QThread):
                     self.notesDone.emit(out.strip())
                 else:
                     probs = review.run(srv, self.segs, self.rows, self.notes, self.tgt, emit=self.found.emit,
-                                       progress=self.prog.emit, cancelled=lambda: self.stop)
+                                       progress=self.prog.emit, cancelled=lambda: self.stop, **self.style)
         except Exception as e:                                   # 모델 실행 실패·메모리 부족 등: 창은 살아 있게
             err = f"{type(e).__name__}: {e}"
         self.ended.emit(probs, err)
@@ -94,6 +96,24 @@ class ReviewDialog(QDialog):
                                  "번역 전용 Hy-MT3 는 교정 지시를 따르지 못해(실측 제안 0개) 목록에 없습니다.")
         top.addWidget(self.cb_model)
         top.addWidget(QLabel(f"번역 언어: {self.tgt}"))
+        top.addWidget(QLabel("   교정 스타일"))
+        self.cb_style = QComboBox()
+        for k, (label, _p) in review.STYLES.items():
+            self.cb_style.addItem(label, k)
+        self.cb_style.setCurrentIndex(max(self.cb_style.findData(self.d.get("review_style", "keep")), 0))
+        self.cb_style.setToolTip("<b>교정 스타일</b> — 고른 스타일의 지시가 실제로 모델에 들어갑니다.<br>"
+                                 "원문 수위 유지: 실제 문제만 고치고 수위 그대로(기본)<br>더 강하게: 원문보다 약하게 들리는 줄을 더 직설적으로<br>"
+                                 "순화 없이 자연스럽게: 욕설·노골적 표현을 그대로 둔 채 입말로<br>의역 추가: 직역에 얽매이지 않고 재구성<br>"
+                                 "원문 충실 번역: 어색한 부분만 최소로<br>사용자 지정: 오른쪽 칸에 쓴 방향대로<br><br>"
+                                 "어떤 스타일이든 ‘번역 지시문’ 창의 사용자 지시·문체가 가장 먼저 적용됩니다.")
+        top.addWidget(self.cb_style)
+        self.ed_custom = QLineEdit(self.d.get("review_custom", ""))
+        self.ed_custom.setPlaceholderText("사용자 지정 교정 방향 (예: 남자 대사는 거칠고 짧게, 신음은 그대로)")
+        self.ed_custom.setToolTip("‘사용자 지정’을 골랐을 때 모델에 그대로 들어가는 교정 지시. 다른 기본 규칙보다 우선합니다.")
+        self.ed_custom.setMinimumWidth(320)
+        top.addWidget(self.ed_custom, 1)
+        self.cb_style.currentIndexChanged.connect(lambda _i: self.ed_custom.setEnabled(self.cb_style.currentData() == "custom"))
+        self.ed_custom.setEnabled(self.cb_style.currentData() == "custom")
         top.addStretch(1)
         v.addLayout(top)
 
@@ -133,7 +153,7 @@ class ReviewDialog(QDialog):
         self.table.setColumnWidth(5, 220)
         self.table.verticalHeader().setVisible(False)
         self.table.setToolTip("체크한 제안만 적용됩니다. 기존 번역의 빨간 취소선 = 지울 부분, 교정안의 초록 = 새로 넣은 부분.<br>"
-                              "‘말투 변경’(화자를 글만 보고 추정해 틀릴 수 있음)·‘길이 크게 바뀜’·‘원문에 없는 내용 삭제’는 확인하도록 체크를 꺼 둡니다.")
+                              "‘말투 변경’(화자를 글만 보고 추정해 틀릴 수 있음)·‘길이 크게 바뀜’·‘원문에 없는 내용 삭제’·‘수위 낮아짐’·‘원문에 없는 강한 표현’은 확인하도록 체크를 꺼 둡니다.")
         self.table.cellDoubleClicked.connect(lambda r, _c: self.win.select_row(self.items[r]["row"]) if r < len(self.items) else None)
         v.addWidget(self.table, 1)
 
@@ -176,7 +196,7 @@ class ReviewDialog(QDialog):
                 return
             self.d["review_notes"] = self.notes.toPlainText()
             self.clear_items()
-        self.job = Job(task, key, copy.deepcopy(self.d["segments"]), self.rows, self.notes.toPlainText(), self.tgt)
+        self.job = Job(task, key, copy.deepcopy(self.d["segments"]), self.rows, self.notes.toPlainText(), self.tgt, self.style_args())
         self.job.notesDone.connect(self.notes.setPlainText)
         self.job.found.connect(self.add_items)
         self.job.prog.connect(lambda k, n: self.lbl.setText(f"교정 중 {k}/{n} 묶음 · 제안 {len(self.items)}줄"))
@@ -184,6 +204,21 @@ class ReviewDialog(QDialog):
         self.lbl.setText("모델 불러오는 중…" if task == "review" else "문맥 정리 중(모델 불러오는 중)…")
         self.set_busy(True)
         self.job.start()
+
+    def style_args(self) -> dict:
+        """지금 고른 스타일 + 번역 지시문 창의 사용자 지시·문체(최우선). 교정 시작 때마다 새로 읽는다."""
+        from . import prompt_ui
+        o = prompt_ui.load_opts()
+        user = "\n".join(x for x in ((("Style: " + o["style"].strip()) if o.get("style", "").strip() else ""),
+                                     o.get("instructions", "")) if x.strip())
+        self.save_style()
+        return {"style": self.cb_style.currentData(), "custom": self.ed_custom.text(), "user": user}
+
+    def save_style(self):
+        st, cu = self.cb_style.currentData(), self.ed_custom.text()
+        if self.d.get("review_style", "keep") != st or self.d.get("review_custom", "") != cu:
+            self.d["review_style"], self.d["review_custom"] = st, cu
+            self.win.mark_dirty(self.path)
 
     def stop(self):
         if self.job:
@@ -201,13 +236,15 @@ class ReviewDialog(QDialog):
         if task == "notes":
             self.lbl.setText("문맥 정리 초안을 만들었습니다. 틀린 곳을 고친 뒤 ‘교정 시작’.")
             return
-        self.lbl.setText(f"교정 끝: 제안 {len(self.items)}줄" + (f" · 건너뛴 묶음·문제 {len(probs)}건(로그 참고)" if probs else ""))
-        self.win.log(f"AI 교정: {len(self.rows)}줄 검토, 제안 {len(self.items)}줄")
+        warn = sum(it["kind"] in ("soft", "hot") for it in self.items)
+        self.lbl.setText(f"교정 끝: 제안 {len(self.items)}줄" + (f" · 수위 경고 {warn}줄(체크 꺼짐)" if warn else "")
+                         + (f" · 건너뛴 묶음·문제 {len(probs)}건(로그 참고)" if probs else ""))
+        self.win.log(f"AI 교정({self.cb_style.currentText()}): {len(self.rows)}줄 검토, 제안 {len(self.items)}줄, 수위 경고 {warn}줄")
         for p in probs:
             self.win.log("AI 교정: " + p)
 
     def set_busy(self, on: bool):
-        for w in (self.b_notes, self.b_run, self.cb_model, self.b_apply):
+        for w in (self.b_notes, self.b_run, self.cb_model, self.cb_style, self.b_apply):
             w.setEnabled(not on)
         self.b_stop.setEnabled(on)
 
@@ -216,6 +253,7 @@ class ReviewDialog(QDialog):
             self.job.stop = True
             self.lbl.setText("멈추는 중…")
             self.job.wait(120000)                    # 지금 묶음이 끝나고 모델을 내릴 때까지
+        self.save_style()
         if self.d.get("review_notes", "") != self.notes.toPlainText():
             self.d["review_notes"] = self.notes.toPlainText()
             self.win.mark_dirty(self.path)               # 메모만 고쳐도 작업 기록에 저장

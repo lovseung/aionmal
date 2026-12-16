@@ -86,6 +86,65 @@ def test_parse_robust():
     assert review.parse("[1, 2] 그리고 [{\"id\": 2, \"tr\": \"나\"}]") == [{"id": 2, "tr": "나"}]
 
 
+def test_style_prompt_and_user_priority():
+    base = review.review_prompt(SEGS, [5], "", "ko")
+    assert review.review_prompt(SEGS, [5], "", "ko", "keep") == base                  # 기본은 1.16 지시문 그대로
+    assert "STYLE" not in base and "USER INSTRUCTIONS" not in base and review.STRENGTH in base
+    head = base[:base.index(review.STRENGTH)]
+    for k in ("boost", "natural", "free", "literal"):
+        p = review.review_prompt(SEGS, [5], "", "ko", k)
+        assert p.startswith(head) and review.STYLES[k][1] in p                          # 기존 지시 + 스타일 지시
+        assert p.index(review.STYLES[k][1]) < p.index("Output ONLY")                     # 출력 형식보다 앞
+    p = review.review_prompt(SEGS, [5], "", "ko", "custom", "남자 대사는 거칠게", "Style: 반말\n응은 번역하지 말 것")
+    assert "USER INSTRUCTIONS" in p and "- 남자 대사는 거칠게" in p and "- Style: 반말" in p and "- 응은 번역하지 말 것" in p
+    assert "남자 대사는 거칠게" not in review.review_prompt(SEGS, [5], "", "ko", "keep", "남자 대사는 거칠게")   # 사용자 지정은 그 스타일일 때만
+    assert "- 반말만" in review.review_prompt(SEGS, [5], "", "ko", "keep", "", "반말만")              # 번역 지시문은 어느 스타일이든
+
+
+def test_heat_softening_and_added():
+    assert review.heat("ちんぽ入れて", "자지 넣어줘", "그거 넣어줘") == "soft"                     # 순화
+    assert review.heat("fuck you", "씨발 꺼져", "저리 가") == "soft"
+    assert review.heat("shit", "젠장", "젠*") == "soft"                                          # 별표 가림
+    assert review.heat("行こう", "가자", "씨발 가자") == "hot"                                     # 원문에 없는 욕
+    assert review.heat("行こう", "가자", "씨발 가자", "boost") == "hot"                           # 더 강하게도 원문이 순하면 덧붙임
+    assert review.heat("ちんぽ舐めて", "그거 핥아", "자지 핥아", "boost") == ""                    # 원문이 강하면 강화 허용
+    assert review.heat("ちんぽ舐めて", "그거 핥아", "자지 핥아") == ""                           # 원문에 있는 걸 되살림
+    assert review.heat("嘘", "거짓말", "거짓말이지") == ""
+    assert review.heat("てめえ、ぶっ殺すぞ", "너 이 새끼, 죽여버린다", "네년, 죽여버릴 거야") == ""
+    assert review.heat("わかった", "알았어\n그 새끼가 주범이었어", "알았어", cut=True) == ""        # 덧붙은 욕 문장 삭제는 순화 아님
+    assert review.heat("ちんぽ見せて", "자지 보여줘\n씨발 빨리", "그거 보여줘", cut=True) == "soft"   # 원문 욕까지 지우면 순화
+    out, _ = review.suggestions([seg("わかった", "알았어\n그 새끼가 주범이었어\n복수할 거야\n씨발")], [0], [{"id": 1, "tr": "알았어", "type": "added"}])
+    assert out[0]["kind"] == "cut"
+    out, _ = review.suggestions([seg("fuck!", "씨발!")], [0], [{"id": 1, "tr": "젠장!"}])
+    assert out[0]["kind"] == "soft"
+
+
+def test_run_passes_style():
+    fake = Fake([])
+    review.run(fake, [seg("x", "가")], [0], "", "ko", style="free", user="존댓말 금지")
+    assert review.STYLES["free"][1] in fake.prompts[0] and "- 존댓말 금지" in fake.prompts[0]
+
+
+def test_parse_salvage_broken_key():
+    out = '```json\n[\n  {"id": 3, "tr": "보지, 벌써 질척하네", "type": "meaning", "reason": "강화"},\n  {"id": 5,": "자지 빨아, 빨리", "type": "meaning", "reason": "성적인 단어 강화"}\n]\n```'
+    assert review.parse(out) == [{"id": 3, "tr": "보지, 벌써 질척하네", "type": "meaning", "reason": "강화"},
+                                 {"id": 5, "tr": "자지 빨아, 빨리", "type": "meaning", "reason": "성적인 단어 강화"}]
+    assert review.parse("[ 고칠 것 없음") is None
+
+
+def test_run_redo_soft():
+    segs = [seg("ちんぽ舐めて", "자지 핥아"), seg("行こう", "가자")]
+    fake = Fake([json.dumps([{"id": 1, "tr": "그거 핥아"}]), json.dumps([{"id": 1, "tr": "자지 핥아줘", "reason": "수위 복원"}])])
+    got = []
+    review.run(fake, segs, [0, 1], "", "ko", emit=got.extend)
+    assert len(fake.prompts) == 2 and "weaker" in fake.prompts[1]
+    assert got[0]["new"] == "자지 핥아줘" and got[0]["kind"] != "soft"
+    fake = Fake([json.dumps([{"id": 1, "tr": "그거 핥아"}]), json.dumps([{"id": 1, "tr": "그것 좀 핥아"}])])
+    got = []
+    review.run(fake, segs, [0, 1], "", "ko", emit=got.extend)
+    assert got[0]["kind"] == "soft" and got[0]["new"] == "그거 핥아"           # 다시 물어도 순하면 경고만 남김
+
+
 def test_run_cancel():
     fake = Fake([])
     review.run(fake, [seg(f"文{i}。", f"문장{i}") for i in range(40)], list(range(40)), "", "ko", cancelled=lambda: True)
