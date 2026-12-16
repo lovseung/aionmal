@@ -41,6 +41,10 @@ INTENSITY = {
              "intensely and graphically, but do not invent events that are not in the source.",
 }
 NO_PERIOD = "Do not end the lines with a period."
+# Ver 1.19: '덧붙임 의심'으로 다시 번역할 때만 넣는다(Hy-MT3-7B 가 원문에 없는 서술 문장을 이어 쓴 실측 17/40줄)
+STRICT = ("Translate only what the [Source Text] says. Never continue the story, describe actions or feelings, or add any sentence "
+          "that is not in the source.")
+ADDED = "덧붙임 의심(원문보다 지나치게 긺)"
 ONLY_OUTPUT = "Translate the [Source Text] into {tgt}. Only output the translated result, with no explanations, notes or comments."
 
 # 범용 언어 모델(Gemma 4 검열 해제판 등)용 시스템 지시. Hy-MT3 는 시스템 지시를 쓰지 않는다(모델 카드).
@@ -127,6 +131,8 @@ def build_prompt(text: str, target: str, context: list[str], opts: dict | None =
     hits = glossary_hits(text, o["glossary"], target, o.get("src", "")) if o["use_glossary"] else []
     if hits:
         tasks.append("Reference the following translations:\n" + "\n".join(f"{a} translates to {glossary.alts(b)[0]}" for a, b in hits))
+    if o.get("strict"):
+        tasks.append(STRICT)
     if o["no_period"]:
         tasks.append(NO_PERIOD)
     tasks.append(ONLY_OUTPUT.format(tgt=tgt))
@@ -147,6 +153,16 @@ def strip_period(line: str) -> str:
     return _PERIOD.sub("", line).rstrip()
 
 
+def too_long(src: str, out: str, src_lang: str = "") -> bool:
+    """번역이 원문에 비해 지나치게 길거나 줄이 크게 늘면 원문에 없는 문장을 덧붙인 것으로 본다.
+    shortcut: 글자 수 비율만 본다(한국어 기준 CJK 원문 3배·라틴 원문 1.6배, 최소 24자). 오탐이 쌓이면 비율을 조정한다."""
+    s, o = (src or "").strip(), (out or "").strip()
+    cjk = src_lang in NOSPACE or bool(re.search(r"[぀-ヿ㐀-鿿가-힯]", s))
+    if len(o) > max(24, (3.0 if cjk else 1.6) * len(s)):
+        return True
+    return o.count("\n") >= 2 and o.count("\n") > s.count("\n") + 1
+
+
 def check(src: str, out: str, gloss: list | None = None, target: str = "", src_lang: str = "", allow_empty: bool = False) -> str:
     """번역이 의심스러우면 이유 문자열, 아니면 ''. 고치지는 않는다(사용자가 GUI 에서 확인).
     allow_empty: 사용자 지시문이 있으면 빈 번역은 지시대로 비운 것일 수 있어 표시하지 않는다(빈 번역 줄은 자막 파일에서 빠진다)."""
@@ -156,6 +172,8 @@ def check(src: str, out: str, gloss: list | None = None, target: str = "", src_l
         return "거부·사과 문구"
     if "*" in out and "*" not in src:
         return "별표 가림"
+    if too_long(src, out, src_lang):
+        return ADDED
     miss = [a for a, b in glossary_hits(src, gloss or [], target, src_lang) if not any(x in out for x in glossary.alts(b))]
     if miss:
         return "용어집 미적용: " + ", ".join(miss[:3])
@@ -339,6 +357,11 @@ def translate_segments(server: LlamaServer, segs: list[dict], target: str, conte
             return
         out, reason = server.chat_ex(build_prompt(src, target, ctx, {**o, "src": lang}), max_tokens_for(src)) if src else ("", "stop")
         flag = check(src, out, o["glossary"] if o["use_glossary"] else None, target, lang, bool(o["instructions"].strip())) if src else ""
+        if flag == ADDED:                                   # 덧붙임 의심: 원문만 옮기라는 지시를 더해 한 번 다시
+            out2, reason2 = server.chat_ex(build_prompt(src, target, ctx, {**o, "src": lang, "strict": True}), max_tokens_for(src))
+            flag2 = check(src, out2, o["glossary"] if o["use_glossary"] else None, target, lang, bool(o["instructions"].strip()))
+            if flag2 != ADDED or len(out2.strip()) < len(out.strip()):
+                out, reason, flag = out2, reason2, flag2
         if not flag and reason == "length":
             flag = "출력 한도에 닿음(잘렸을 수 있음)"
         for i, part in zip(g, split_proportional(out, [len(t) for t in lines], target in NOSPACE)):

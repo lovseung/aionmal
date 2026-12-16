@@ -7,10 +7,14 @@ import difflib
 import html
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QSplitter, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QSplitter, QHBoxLayout, QHeaderView,
+                               QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import models, review
+from . import models, paths, review
+
+WORDS = paths.CONFIG / "review_words.json"          # 사용자 수위 낱말(Ver 1.19)
+CMP_ROWS = 8                                        # 스타일 비교에 쓰는 최대 줄 수(스타일마다 한 번씩 교정하므로 짧게)
 
 KIND = {"fix": "교정", "level": "말투 변경(화자 확인)", "cut": "원문에 없는 내용 삭제", "big": "길이 크게 바뀜(확인)",
         "soft": "수위 낮아짐(순화·삭제 의심)", "hot": "원문에 없는 강한 표현(확인)"}
@@ -41,6 +45,8 @@ class Job(QThread):
     notesDone = Signal(str)
     found = Signal(list)
     prog = Signal(int, int)
+    batchDone = Signal(list)           # 검토를 끝낸 줄 번호(이어서 교정용)
+    compared = Signal(object)          # {스타일: {줄: 제안}}
     ended = Signal(list, str)          # 문제 목록, 오류('' = 정상)
 
     def __init__(self, task: str, key: str, segs: list[dict], rows: list[int], notes: str, tgt: str, style: dict | None = None):
@@ -48,6 +54,7 @@ class Job(QThread):
         self.style = style or {}
         self.task, self.key, self.segs, self.rows, self.notes, self.tgt = task, key, segs, rows, notes, tgt
         self.stop = False
+        self.styles: list[str] = []
 
     def run(self):
         from .translate import LlamaServer
@@ -62,9 +69,14 @@ class Job(QThread):
                 elif self.task == "notes":
                     out, _r = srv.chat_ex(review.context_prompt(self.segs, self.tgt), 700)
                     self.notesDone.emit(review.tidy_notes(out))
+                elif self.task == "compare":
+                    st = {k: v for k, v in self.style.items() if k != "style"}
+                    self.compared.emit(review.compare(srv, self.segs, self.rows, self.notes, self.tgt, self.styles,
+                                                      cancelled=lambda: self.stop, **st))
                 else:
                     probs = review.run(srv, self.segs, self.rows, self.notes, self.tgt, emit=self.found.emit,
-                                       progress=self.prog.emit, cancelled=lambda: self.stop, **self.style)
+                                       progress=self.prog.emit, cancelled=lambda: self.stop,
+                                       done=self.batchDone.emit, **self.style)
         except Exception as e:                                   # 모델 실행 실패·메모리 부족 등: 창은 살아 있게
             err = f"{type(e).__name__}: {e}"
         self.ended.emit(probs, err)
@@ -80,6 +92,9 @@ class ReviewDialog(QDialog):
         self.tgt = self.d.get("tgt") or "ko"
         self.items: list[dict] = []
         self.job: Job | None = None
+        self.done_rows: set[int] = set()            # 지난번까지 검토를 끝낸 줄(이어서 교정)
+        self.cmp_dlg: QDialog | None = None
+        review.set_words(**review.load_words(WORDS))
         self.setWindowTitle(f"AI 문맥 교정 — {'선택한 ' if rows else '전체 '}{len(self.rows)}줄")
         self.resize(1280, 820)
         v = QVBoxLayout(self)
@@ -146,8 +161,14 @@ class ReviewDialog(QDialog):
         self.b_stop.setToolTip("지금 묶음까지만 하고 멈춥니다. 이미 나온 제안은 남습니다.")
         self.b_stop.clicked.connect(self.stop)
         self.b_stop.setEnabled(False)
+        self.b_cmp = QPushButton("스타일 비교…")
+        self.b_cmp.setToolTip(f"제안 표에서 고른 줄(없으면 앞 {CMP_ROWS}줄)을 여러 스타일로 교정해 나란히 보여 줍니다. 적용하지 않고 비교만 합니다.")
+        self.b_cmp.clicked.connect(lambda: self.open_compare())
+        self.b_words = QPushButton("수위 낱말…")
+        self.b_words.setToolTip("수위 검사(‘수위 낮아짐’·‘원문에 없는 강한 표현’)에 쓰는 낱말을 더합니다. 모든 파일에 함께 적용됩니다.")
+        self.b_words.clicked.connect(lambda: self.edit_words())
         self.lbl = QLabel("")
-        for w in (self.b_notes, self.b_run, self.b_stop):
+        for w in (self.b_notes, self.b_run, self.b_stop, self.b_cmp, self.b_words):
             row.addWidget(w)
         row.addWidget(self.lbl, 1)
         v_low.addLayout(row)
@@ -163,8 +184,9 @@ class ReviewDialog(QDialog):
         self.table.setColumnWidth(5, 220)
         self.table.verticalHeader().setVisible(False)
         self.table.setToolTip("체크한 제안만 적용됩니다. 기존 번역의 빨간 취소선 = 지울 부분, 교정안의 초록 = 새로 넣은 부분.<br>"
+                              "교정안 칸을 두 번 누르면 직접 고칠 수 있고, 다른 칸을 두 번 누르면 본 창의 그 줄로 갑니다.<br>"
                               "‘말투 변경’(화자를 글만 보고 추정해 틀릴 수 있음)·‘길이 크게 바뀜’·‘원문에 없는 내용 삭제’·‘수위 낮아짐’·‘원문에 없는 강한 표현’은 확인하도록 체크를 꺼 둡니다.")
-        self.table.cellDoubleClicked.connect(lambda r, _c: self.win.select_row(self.items[r]["row"]) if r < len(self.items) else None)
+        self.table.cellDoubleClicked.connect(self.dbl_click)
         v_low.addWidget(self.table, 1)
         st = win.settings.value("review/split")
         if st:
@@ -185,7 +207,8 @@ class ReviewDialog(QDialog):
             bot.addWidget(b)
         bot.addStretch(1)
         self.b_apply = QPushButton("체크한 것 적용")
-        self.b_apply.setToolTip("체크한 줄의 번역만 교정안으로 바꿉니다. 한 번에 적용한 것은 Ctrl+Z 한 번으로 되돌립니다. 적용한 줄은 목록에서 빠집니다.")
+        self.b_apply.setToolTip("체크한 줄의 번역만 교정안으로 바꿉니다. 한 번에 적용한 것은 Ctrl+Z 한 번으로 되돌립니다. 적용한 줄은 목록에서 빠집니다.<br>"
+                                "교정 중에도 이미 나온 제안부터 먼저 적용할 수 있습니다.")
         self.b_apply.clicked.connect(self.apply)
         b_close = QPushButton("닫기")
         b_close.setToolTip("체크만 하고 적용하지 않은 제안은 버립니다(이미 적용한 것은 그대로).")
@@ -194,9 +217,10 @@ class ReviewDialog(QDialog):
         bot.addWidget(b_close)
         v.addLayout(bot)
         self.update_count()
+        self.restore_progress()
 
     # ---------- 실행 ----------
-    def start(self, task: str):
+    def start(self, task: str, resume: bool | None = None):
         if self.job or self.win.proc:
             if self.win.proc:
                 QMessageBox.information(self, "AI 교정", "인식·번역 작업이 진행 중입니다. 끝난 뒤에 하세요(그래픽 메모리를 함께 쓰면 멈출 수 있음).")
@@ -213,8 +237,19 @@ class ReviewDialog(QDialog):
                 QMessageBox.information(self, "AI 교정", "번역된 줄이 없습니다. 먼저 번역하세요.")
                 return
             self.d["review_notes"] = self.notes.toPlainText()
-            self.clear_items()
-        self.job = Job(task, key, copy.deepcopy(self.d["segments"]), self.rows, self.notes.toPlainText(), self.tgt, self.style_args())
+            todo = self.ask_resume() if resume is None else (self.remaining() if resume else list(self.rows))
+            if todo is None:
+                return
+            if todo == list(self.rows):
+                self.done_rows = set()
+                self.clear_items()
+            if not todo:
+                self.lbl.setText("남은 줄이 없습니다.")
+                return
+        else:
+            todo = self.rows
+        self.job = Job(task, key, copy.deepcopy(self.d["segments"]), todo, self.notes.toPlainText(), self.tgt, self.style_args())
+        self.job.batchDone.connect(self.batch_done)
         self.job.notesDone.connect(self.notes.setPlainText)
         self.job.found.connect(self.add_items)
         self.job.prog.connect(lambda k, n: self.lbl.setText(f"교정 중 {k}/{n} 묶음 · 제안 {len(self.items)}줄"))
@@ -254,6 +289,9 @@ class ReviewDialog(QDialog):
         if task == "notes":
             self.lbl.setText("문맥 정리 초안을 만들었습니다. 틀린 곳을 고친 뒤 ‘교정 시작’.")
             return
+        if task == "compare":
+            self.lbl.setText("스타일 비교를 마쳤습니다.")
+            return
         warn = sum(it["kind"] in ("soft", "hot") for it in self.items)
         self.lbl.setText(f"교정 끝: 제안 {len(self.items)}줄" + (f" · 수위 경고 {warn}줄(체크 꺼짐)" if warn else "")
                          + (f" · 건너뛴 묶음·문제 {len(probs)}건(로그 참고)" if probs else ""))
@@ -262,7 +300,7 @@ class ReviewDialog(QDialog):
             self.win.log("AI 교정: " + p)
 
     def set_busy(self, on: bool):
-        for w in (self.b_notes, self.b_run, self.cb_model, self.cb_style, self.b_apply):
+        for w in (self.b_notes, self.b_run, self.cb_model, self.cb_style, self.b_cmp):   # 적용 단추는 교정 중에도 쓸 수 있음
             w.setEnabled(not on)
         self.b_stop.setEnabled(on)
 
@@ -349,4 +387,192 @@ class ReviewDialog(QDialog):
                 self.table.removeRow(r)
                 del self.items[r]
         self.update_count()
+        self.save_progress()
         self.lbl.setText(f"{len(done)}줄 적용(Ctrl+Z 로 되돌리기)" + (f" · 바뀐 줄이라 건너뜀: {skipped}" if skipped else ""))
+
+    # ---------- 교정안 직접 고치기 ----------
+    def dbl_click(self, r: int, c: int):
+        if r >= len(self.items):
+            return
+        if c == 4:
+            self.edit_item(r)
+        else:
+            self.win.select_row(self.items[r]["row"])
+
+    def edit_item(self, r: int, text: str | None = None):
+        """교정안을 직접 고친다(적용 전). 고친 줄은 체크하고 이유에 ‘직접 고침’을 붙인다."""
+        it = self.items[r]
+        if text is None:
+            text, ok = QInputDialog.getMultiLineText(self, "교정안 고치기", f"{it['row'] + 1}번 원문: {it['src']}\n기존 번역: {it['old']}", it["new"])
+            if not ok:
+                return
+        text = "\n".join(ln.strip() for ln in text.strip().split("\n") if ln.strip())
+        if not text or text == it["new"]:
+            return
+        it["new"] = text
+        if not it["reason"].startswith("직접 고침"):
+            it["reason"] = "직접 고침 · " + it["reason"]
+        a, b = diff_html(it["old"], text)
+        self.table.cellWidget(r, 3).setText(a)
+        self.table.cellWidget(r, 4).setText(b)
+        self.table.item(r, 5).setText(f"[{KIND[it['kind']]}] {it['reason']}")
+        self.table.resizeRowToContents(r)
+        it["cb"].setChecked(True)
+        self.save_progress()
+
+    # ---------- 이어서 교정(진행 상황은 파일 작업 기록에 저장) ----------
+    def save_progress(self):
+        self.d["review_progress"] = {"done": sorted(self.done_rows), "style": self.cb_style.currentData(),
+                                     "items": [{k: v for k, v in it.items() if k != "cb"} for it in self.items]}
+        self.win.mark_dirty(self.path)
+
+    def batch_done(self, ids: list):
+        self.done_rows.update(ids)
+        self.save_progress()
+
+    def remaining(self) -> list[int]:
+        return [r for r in self.rows if r not in self.done_rows]
+
+    def restore_progress(self):
+        """지난번 교정에서 남은 제안을 다시 보여 준다(그 뒤 바뀐 줄의 제안은 버림)."""
+        pr = self.d.get("review_progress") or {}
+        rows, segs = set(self.rows), self.d["segments"]
+        self.done_rows = {r for r in pr.get("done", []) if r in rows}
+        keep = [x for x in pr.get("items", []) if x.get("row") in rows and x["row"] < len(segs) and (segs[x["row"]].get("tr") or "") == x.get("old")]
+        if keep:
+            self.add_items(keep)
+        if self.done_rows or keep:
+            st = review.STYLES.get(pr.get("style"), ("?",))[0]
+            self.lbl.setText(f"지난 교정({st}): 검토 {len(self.done_rows)}/{len(self.rows)}줄, 남은 제안 {len(keep)}줄을 불러왔습니다.")
+
+    def ask_resume(self) -> list[int] | None:
+        rem = self.remaining()
+        if not self.done_rows or len(rem) == len(self.rows):
+            return list(self.rows)
+        box = QMessageBox(self)
+        box.setWindowTitle("AI 교정")
+        box.setText(f"지난번 교정이 {len(self.rows) - len(rem)}/{len(self.rows)}줄까지 끝났습니다." if rem else "이 범위는 이미 모두 검토했습니다.")
+        b_cont = box.addButton(f"이어서 (남은 {len(rem)}줄)", QMessageBox.AcceptRole) if rem else None
+        b_new = box.addButton("처음부터 다시", QMessageBox.DestructiveRole)
+        box.addButton("취소", QMessageBox.RejectRole)
+        box.exec()
+        if b_cont is not None and box.clickedButton() is b_cont:
+            return rem
+        return list(self.rows) if box.clickedButton() is b_new else None
+
+    # ---------- 수위 낱말 ----------
+    def edit_words(self, ko: list[str] | None = None, src: list[str] | None = None):
+        """사용자 수위 낱말(한국어 / 원문)을 고친다. ko·src 를 주면 창 없이 저장(시험용)."""
+        if ko is None:
+            cur = review.load_words(WORDS)
+            dlg = QDialog(self)
+            dlg.setWindowTitle("수위 낱말 더하기")
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel("기본 목록에 없는 욕설·비속어·성적 표현을 한 줄에 하나씩 더합니다(글자 그대로 찾음).<br>"
+                                 "한국어 = 교정안·기존 번역에서 수위를 셀 낱말, 원문 = 원문에 강한 표현이 있는지 볼 낱말."))
+            h = QHBoxLayout()
+            eds = []
+            for title, words in (("한국어 (번역문)", cur["ko"]), ("원문 (일본어·영어 등)", cur["src"])):
+                col = QVBoxLayout()
+                col.addWidget(QLabel(title))
+                ed = QPlainTextEdit("\n".join(words))
+                col.addWidget(ed)
+                h.addLayout(col)
+                eds.append(ed)
+            lay.addLayout(h)
+            bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            dlg.resize(620, 420)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            ko, src = (e.toPlainText().splitlines() for e in eds)
+        ko = [w.strip() for w in ko if w.strip()]
+        src = [w.strip() for w in src if w.strip()]
+        review.save_words(WORDS, ko, src)
+        self.lbl.setText(f"수위 낱말 저장: 한국어 {len(ko)}개, 원문 {len(src)}개(다음 교정부터 적용)")
+
+    # ---------- 스타일 비교 ----------
+    def open_compare(self, styles: list[str] | None = None):
+        if self.job or self.win.proc:
+            return
+        sel = sorted({self.items[i.row()]["row"] for i in self.table.selectionModel().selectedRows() if i.row() < len(self.items)})
+        rows = (sel or list(self.rows))[:CMP_ROWS]
+        if not rows:
+            return
+        if styles is None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("스타일 비교")
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel(f"비교할 스타일을 고르세요(2~4개 권장). 대상: {len(rows)}줄 — "
+                                 + ("제안 표에서 고른 줄" if sel else f"앞 {len(rows)}줄") + f", 스타일마다 약 {max(5, len(rows))}초"))
+            cbs = {}
+            for k, (label, _p) in review.STYLES.items():
+                cb = QCheckBox(label)
+                cb.setChecked(k in ("keep", "boost_free", "keep_free"))
+                cb.setEnabled(k != "custom" or bool(self.ed_custom.text().strip()))
+                lay.addWidget(cb)
+                cbs[k] = cb
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            styles = [k for k, cb in cbs.items() if cb.isChecked()]
+        if not styles:
+            return
+        key = self.cb_model.currentData()
+        if not key:
+            return
+        self.job = Job("compare", key, copy.deepcopy(self.d["segments"]), rows, self.notes.toPlainText(), self.tgt, self.style_args())
+        self.job.styles = styles
+        self.job.compared.connect(lambda res: self.show_compare(res, rows))
+        self.job.ended.connect(self.ended)
+        self.lbl.setText(f"스타일 {len(styles)}개 비교 중(모델 불러오는 중)…")
+        self.set_busy(True)
+        self.job.start()
+
+    def show_compare(self, res: dict, rows: list[int]):
+        """스타일별 교정안을 나란히 보여 준다. 바뀌지 않은 줄은 ‘(그대로)’. ‘이 스타일 쓰기’로 교정 스타일을 바꾼다."""
+        segs = self.d["segments"]
+        styles = list(res)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"스타일 비교 — {len(rows)}줄")
+        lay = QVBoxLayout(dlg)
+        t = QTableWidget(len(rows), 3 + len(styles))
+        t.setHorizontalHeaderLabels(["번호", "원문", "기존 번역"] + [review.STYLES[k][0] for k in styles])
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.verticalHeader().setVisible(False)
+        for r, row in enumerate(rows):
+            old = segs[row].get("tr") or ""
+            t.setItem(r, 0, QTableWidgetItem(str(row + 1)))
+            t.setItem(r, 1, QTableWidgetItem(segs[row].get("text") or ""))
+            t.setItem(r, 2, QTableWidgetItem(old))
+            for c, k in enumerate(styles):
+                g = res[k].get(row)
+                lb = QLabel(diff_html(old, g["new"])[1] + f"<br><span style='color:#999'>[{KIND[g['kind']]}]</span>" if g else
+                            "<span style='color:#999'>(그대로)</span>")
+                lb.setTextFormat(Qt.RichText)
+                lb.setWordWrap(True)
+                lb.setContentsMargins(4, 2, 4, 2)
+                t.setCellWidget(r, 3 + c, lb)
+        hh = t.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        for c in range(1, 3 + len(styles)):
+            hh.setSectionResizeMode(c, QHeaderView.Stretch)
+        t.resizeRowsToContents()
+        lay.addWidget(t, 1)
+        h = QHBoxLayout()
+        h.addWidget(QLabel("고른 스타일을 교정 스타일로:"))
+        for k in styles:
+            b = QPushButton(f"{review.STYLES[k][0]} 쓰기")
+            b.setToolTip("교정 스타일을 이것으로 바꾸고 비교 창을 닫습니다(교정은 ‘교정 시작’으로).")
+            b.clicked.connect(lambda _c=False, k=k: (self.cb_style.setCurrentIndex(self.cb_style.findData(k)), dlg.close()))
+            h.addWidget(b)
+        h.addStretch(1)
+        lay.addLayout(h)
+        dlg.resize(1300, 600)
+        self.cmp_dlg, self.cmp_table = dlg, t
+        dlg.show()
