@@ -7,8 +7,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSizeF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 from PySide6.QtWidgets import (QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QMenu,
                                QSlider, QToolButton, QVBoxLayout, QWidget)
@@ -79,6 +79,10 @@ def icon(kind: str, color: str = "#D8D8D8") -> "QIcon":
 def hms(ms: int) -> str:
     s = max(ms, 0) // 1000
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def hms_ms(ms: int) -> str:
+    return f"{hms(ms)}.{max(ms, 0) % 1000:03d}"
 
 
 class SubtitleItem(QGraphicsItem):
@@ -229,12 +233,15 @@ class Player(QWidget):
         row.addWidget(self._btn("", "<b>다음 자막</b> (PgDn)<br>다음 자막 줄의 시작으로 갑니다.", lambda: self.jump(1), icon="next"))
         row.addWidget(self._btn("", "<b>닫기</b><br>재생 중인 파일을 닫습니다(파일은 그대로).", self.unload, icon="eject"))
         row.addSpacing(8)
-        self.lbl_t = QLabel("00:00:00")
+        self.lbl_t = QLabel("00:00:00.000")
         self.lbl_t.setObjectName("ptime")
         self.lbl_d = QLabel(" / 00:00:00")
         self.lbl_d.setObjectName("ptimeTotal")
-        self.lbl_t.setMinimumWidth(self.lbl_t.fontMetrics().horizontalAdvance("00:00:00") + 4)    # 좁은 창에서 시각이 잘리지 않게
-        self.lbl_d.setMinimumWidth(self.lbl_d.fontMetrics().horizontalAdvance(" / 00:00:00") + 4)
+        f = QFont("Consolas")                           # 스타일(#ptime)과 같은 글꼴로 재야 좁은 창에서 시각이 잘리지 않음
+        f.setPixelSize(12)
+        fm = QFontMetrics(f)
+        self.lbl_t.setMinimumWidth(fm.horizontalAdvance("00:00:00.000") + 6)
+        self.lbl_d.setMinimumWidth(fm.horizontalAdvance(" / 00:00:00") + 6)
         row.addWidget(self.lbl_t)
         row.addWidget(self.lbl_d)
         row.addSpacing(6)
@@ -345,6 +352,14 @@ class Player(QWidget):
         i = min(max((cur if cur >= 0 else -1) + d, 0), len(self.segs) - 1)
         self.seek_to(self.segs[i]["start"])
 
+    def fps(self) -> float:
+        """영상 프레임 수(초당). 영상 정보에 없으면 30."""
+        try:
+            v = float(self.mp.metaData().value(QMediaMetaData.Key.VideoFrameRate) or 0)
+        except (TypeError, ValueError):
+            v = 0
+        return v if 1 <= v <= 240 else 30.0
+
     def mark_here(self, start: bool):
         if self.row >= 0 or self.segs:
             r = self.row if self.row >= 0 else self.find(self.mp.position() / 1000, nearest=True)
@@ -397,7 +412,7 @@ class Player(QWidget):
             return
         if not self.seek.isSliderDown():
             self.seek.setValue(ms)
-        self.lbl_t.setText(hms(ms))
+        self.lbl_t.setText(hms_ms(ms))
         self.lbl_d.setText(" / " + hms(self.mp.duration()))
         r = self.find(ms / 1000)
         if r != self.row:
