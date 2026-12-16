@@ -910,7 +910,12 @@ class Main(QMainWindow):
         self.player.setEndHere.connect(lambda r, t: self.set_time(r, 2, t))
         self.wave = WavePanel()
         tl = self.wave.tl
-        tl.seekRequested.connect(lambda t: self.player.seek_to(t, play=False))
+        tl.seekRequested.connect(self.wave_seek)
+        self.scrub_on, self.seek_want = False, 0.0
+        self.seek_timer = QTimer(self)                     # 끄는 동안 영상 이동 요청을 30ms 마다 최신 위치 하나로 모음(요청이 밀려 튀지 않게)
+        self.seek_timer.setSingleShot(True)
+        self.seek_timer.setInterval(30)
+        self.seek_timer.timeout.connect(lambda: self.player.seek_to(self.seek_want, play=False))
         tl.rowClicked.connect(self.select_row)
         tl.rowDoubleClicked.connect(lambda r: self.player.seek_to(self.segs()[r]["start"]))
         tl.timingChanged.connect(self.on_timeline_timing)
@@ -1475,9 +1480,20 @@ class Main(QMainWindow):
         finally:
             self.filling = False
 
+    def wave_seek(self, t: float):
+        self.seek_want = t
+        if not self.scrub_on:
+            self.player.seek_to(t, play=False)             # 클릭 한 번 등은 바로
+        elif not self.seek_timer.isActive():
+            self.seek_timer.start()
+
     def on_scrub(self, on: bool):
         """파형을 끄는 동안은 재생을 잠시 멈춰 영상·위치선이 마우스와 같이 움직이게 하고, 놓으면 재생 중이었을 때만 이어 재생."""
         mp = self.player.mp
+        self.scrub_on = on
+        if not on:
+            self.seek_timer.stop()
+            self.player.seek_to(self.seek_want, play=False)  # 놓은 자리로 정확히 한 번 더
         if on:
             self.scrub_resume = mp.playbackState() == type(mp).PlaybackState.PlayingState
             if self.scrub_resume:
@@ -1764,6 +1780,8 @@ class Main(QMainWindow):
 
     def on_pos_base(self, ms: int):
         self.ph_base = (ms, time.monotonic())
+        if self.scrub_on:
+            return                                      # 끄는 동안 위치선은 마우스만 따른다(늦게 온 위치 알림이 되돌리지 않게)
         mp = self.player.mp
         playing = mp.playbackState() == type(mp).PlaybackState.PlayingState
         if not (playing and self.ph_shown - 0.15 < ms / 1000 < self.ph_shown):
