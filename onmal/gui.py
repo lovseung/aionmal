@@ -9,14 +9,15 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QProcess, QRect, QSettings, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPixmap, QUndoGroup, QUndoStack
+from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QProcess, QRect, QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPen, QPixmap, QUndoGroup, QUndoStack
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStyledItemDelegate,
-                               QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
+                               QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from . import edit, media, models, paths, prompt_ui, subtitle, update
+from .editpanel import EditPanel, passes
 from .help import MODEL_HELP, HelpDialog
 from .player import Player
 from .skin import Canvas, SkinDialog
@@ -37,7 +38,7 @@ DARK = {"bg": "#14161C", "panel": "#1B1E27", "line": "#2A2E3A", "btn": "#2A2E3A"
         "text": "#E6E8EE", "sub": "#8D93A5", "head": "#A9AFC0", "input": "#101218", "sel": "#3A2F2A", "accent": "#FF7A45",
         "accenth": "#FF8F63", "white": "#FFFFFF", "warn": "#4A3D1F", "edit": "#1F3A2E", "scroll": "#3A3F50", "hdr": "#1F222B"}
 LIGHT = {"bg": "#F4F5F8", "panel": "#FFFFFF", "line": "#D9DCE3", "btn": "#ECEEF2", "btnh": "#E1E4EA", "btnl": "#CDD1DA",
-         "text": "#1E2028", "sub": "#5F6575", "head": "#4A5060", "input": "#FFFFFF", "sel": "#FFE3D6", "accent": "#E8622B",
+         "text": "#1E2028", "sub": "#5F6575", "head": "#4A5060", "input": "#FFFFFF", "sel": "#D6E6FF", "accent": "#E8622B",
          "accenth": "#F07440", "white": "#111318", "warn": "#FFF1C7", "edit": "#DDF3E6", "scroll": "#C4C8D2", "hdr": "#ECEEF2"}
 
 STYLE = """
@@ -143,12 +144,15 @@ PROJ = paths.CACHE / "projects"                                  # 자동 저장
 
 class LineEditor(QPlainTextEdit):
     """표 글자 칸 편집기: Enter = 줄바꿈, Ctrl+Enter·Tab·다른 곳 클릭 = 확정, Esc = 취소.
-    편집 중에는 창 단축키(Ctrl+Enter 인식+번역, Space, Ctrl+Z 자막 되돌리기 등)를 가로채 글자 편집으로 쓴다."""
+    편집 중에는 창 단축키(Ctrl+Enter 인식+번역, Space, Ctrl+Z 자막 되돌리기 등)를 가로채 글자 편집으로 쓴다.
+    예외(editpanel.PASS_KEYS): Ctrl+Space 재생, Ctrl+L 반복, Alt+↑/↓ 확정 후 이동, F5·F8~F12, Ctrl+Alt+V 는 창으로 보낸다."""
     commit = Signal(QWidget)
 
     def event(self, e):
         if e.type() == QEvent.ShortcutOverride:
-            e.accept()                                  # 모든 단축키를 편집기가 먼저 받음(충돌 방지)
+            if passes(e):
+                return super().event(e)
+            e.accept()                                  # 나머지 단축키는 편집기가 먼저 받음(충돌 방지)
             return True
         return super().event(e)
 
@@ -160,6 +164,27 @@ class LineEditor(QPlainTextEdit):
 
 
 class MultiLineDelegate(QStyledItemDelegate):
+    accent, sel = QColor("#FF7A45"), QColor("#3A2F2A")      # apply_theme 이 테마 색으로 바꿈
+
+    def paint(self, painter, option, index):
+        selected = bool(option.state & QStyle.State_Selected)
+        if not selected or index.data(Qt.BackgroundRole) is None:
+            super().paint(painter, option, index)
+        else:                                           # 선택돼도 ✎·⚠·문제 칸 색이 보이게: 칸 색을 그리고 선택 색을 반투명으로 덮음
+            opt = type(option)(option)
+            opt.state &= ~QStyle.State_Selected
+            super().paint(painter, opt, index)
+            c = QColor(self.sel)
+            c.setAlpha(90)
+            painter.fillRect(option.rect, c)
+        if selected and index.column() == 0:
+            painter.fillRect(QRect(option.rect.left(), option.rect.top(), 4, option.rect.height()), self.accent)
+        if option.state & QStyle.State_HasFocus:
+            painter.save()
+            painter.setPen(QPen(self.accent, 1.5))
+            painter.drawRect(option.rect.adjusted(1, 1, -1, -1))
+            painter.restore()
+
     def createEditor(self, parent, option, index):
         if index.column() not in (C_TXT, C_TR):
             return super().createEditor(parent, option, index)
@@ -739,6 +764,8 @@ class Main(QMainWindow):
             lab = QLabel(label)
             lab.setObjectName("hint")
             cb = QComboBox()
+            cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)   # 긴 모델 이름이 왼쪽 칸을 넓히지 않게(목록은 전체 이름)
+            cb.setMinimumContentsLength(22)
             cb.setToolTip(tip)
             lab.setToolTip(tip)
             sl.addWidget(lab)
@@ -801,7 +828,7 @@ class Main(QMainWindow):
         mid = QWidget()
         ml = QVBoxLayout(mid)
         ml.setContentsMargins(0, 0, 0, 0)
-        mc, mcl = card("③ 원문 · 번역", "두 번 눌러 고침(Enter 줄바꿈 · Ctrl+Enter 확정) · 오른쪽 클릭: 줄 추가·삭제·나누기·합치기 · ⚠ 확인 필요 · ✎ 직접 고침")
+        mc, mcl = card("③ 원문 · 번역", "아래 편집 영역 또는 두 번 눌러 고침 · 오른쪽 클릭: 줄 추가·삭제·나누기·합치기 · ⚠ 확인 필요 · ✎ 직접 고침")
         self.lbl_info = QLabel("")
         self.lbl_info.setObjectName("hint")
         top = QHBoxLayout()
@@ -838,6 +865,13 @@ class Main(QMainWindow):
         self.table.itemChanged.connect(self.on_edit)
         self.table.cellClicked.connect(self.on_row_click)
         mcl.addWidget(self.table, 1)
+        self.edp = EditPanel(ts, self.settings)
+        self.edp.committed.connect(lambda: self.commit_panel())
+        self.edp.nudged.connect(self.nudge_time)
+        self.edp.splitRequested.connect(self.split_cursor)
+        self.edp.mergeRequested.connect(lambda: (self.commit_panel(), self.merge_rows()))
+        self.table.itemSelectionChanged.connect(self.load_panel)
+        mcl.addWidget(self.edp)
         ml.addWidget(mc)
         self.split.addWidget(mid)
         pc_, pcl = card("④ 재생", "줄을 누르면 그 대사부터 재생 · Space 재생/멈춤 · 아래 파형에서 시간 조절")
@@ -856,7 +890,11 @@ class Main(QMainWindow):
         tl.toggleRequested.connect(self.player.toggle)
         tl.scrubbing.connect(self.on_scrub)
         tl.timingPreview.connect(self.on_timing_preview)
-        self.player.mp.positionChanged.connect(lambda ms: tl.set_pos(ms / 1000, self.player.mp.duration() / 1000))
+        self.ph_base, self.ph_shown = (0, time.monotonic()), 0.0
+        self.ph_timer = QTimer(self)
+        self.ph_timer.setInterval(16)
+        self.ph_timer.timeout.connect(self.tick_playhead)
+        self.player.mp.positionChanged.connect(self.on_pos_base)
         self.pv_split = QSplitter(Qt.Vertical)
         self.pv_split.addWidget(self.player)
         self.pv_split.addWidget(self.wave)
@@ -949,8 +987,12 @@ class Main(QMainWindow):
         for seq, fn in (("Ctrl+O", self.pick_files), ("Ctrl+R", lambda: self.start("asr")), ("Ctrl+T", lambda: self.start("mt")),
                         ("Ctrl+Return", lambda: self.start("all")), ("Escape", self.cancel), ("Ctrl+M", self.open_models),
                         ("Ctrl+S", lambda: self.save_all(self.cur, ask=True)), ("F1", self.open_help),
-                        ("Ctrl+P", self.toggle_pause), ("Ctrl+[", lambda: self.player.mark_here(True)),
-                        ("Ctrl+]", lambda: self.player.mark_here(False)), ("Ctrl+F", self.focus_search),
+                        ("Ctrl+P", self.toggle_pause), ("Ctrl+[", lambda: self.mark_sel(True)),
+                        ("Ctrl+]", lambda: self.mark_sel(False)), ("F11", lambda: self.mark_sel(True)),
+                        ("F12", lambda: self.mark_sel(False)), ("F10", self.mark_end_next), ("F9", self.mark_start_shift),
+                        ("F5", self.play_sel), ("Ctrl+Space", self.player.toggle), ("Ctrl+Alt+V", self.split_cursor),
+                        ("F8", lambda: self.next_issue(1)), ("Shift+F8", lambda: self.next_issue(-1)),
+                        (",", lambda: self.step_frame(-1)), (".", lambda: self.step_frame(1)), ("Ctrl+F", self.focus_search),
                         ("Ctrl+H", self.replace_dialog), ("F3", lambda: self.next_hit(1)), ("Shift+F3", lambda: self.next_hit(-1)),
                         ("Ctrl+G", self.focus_time), ("Alt+Up", lambda: self.step_row(-1)), ("Alt+Down", lambda: self.step_row(1)),
                         ("Ctrl+L", self.loop_row)):
@@ -974,6 +1016,7 @@ class Main(QMainWindow):
         if name:
             self.theme = name if name in ("dark", "light") else "dark"
         self.colors = dict(DARK if self.theme == "dark" else LIGHT)
+        MultiLineDelegate.accent, MultiLineDelegate.sel = QColor(self.colors["accent"]), QColor(self.colors["sel"])
         c = dict(self.colors, winbg=self.colors["bg"])
         sk = skin_cfg(self.settings)
         pix = QPixmap(sk["path"]) if sk["path"] else None
@@ -1167,6 +1210,12 @@ class Main(QMainWindow):
         self.filling = True
         sb = self.table.verticalScrollBar().value()
         segs = self.segs()
+        # 줄 수·테마·파일이 같으면 내용이 바뀐 줄만 다시 그린다(2000줄 편집 1회 약 0.26초 → 수 ms)
+        key = (self.cur, self.theme, len(segs))
+        shown = self._shown if getattr(self, "_shown_key", None) == key else None
+        self._shown_key, self._shown = key, (shown if shown is not None else [None] * len(segs))
+        changed = []
+        sel0 = self.sel_rows()
         self.table.setRowCount(len(segs))
         warn, edc, bad = QColor(self.colors["warn"]), QColor(self.colors["edit"]), QColor("#5A2A2A" if self.theme == "dark" else "#F8D0CC")
         issues: dict[int, list[str]] = {}
@@ -1182,6 +1231,11 @@ class Main(QMainWindow):
                 flags.append("✎")
             flags += issues.get(r, [])
             vals = [str(r + 1), ts(s["start"]), ts(s["end"]), s.get("spk") or "", s.get("text", ""), s.get("tr", ""), " · ".join(flags)]
+            sig = (vals, bool(s.get("uncertain")), bool(s.get("tr_flag")), bool(s.get("edited")), tuple(issues.get(r, ())), round(s["end"] - s["start"], 2))
+            if self._shown[r] == sig and self.table.item(r, 0) is not None:
+                continue
+            self._shown[r] = sig
+            changed.append(r)
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c in (C_NUM, C_FLAG):
@@ -1198,7 +1252,11 @@ class Main(QMainWindow):
                 elif s.get("edited") and c in (C_TXT, C_TR):
                     it.setBackground(edc)
                 self.table.setItem(r, c, it)
-        self.table.resizeRowsToContents()
+        if shown is None:
+            self.table.resizeRowsToContents()
+        else:
+            for r in changed:
+                self.table.resizeRowToContents(r)
         self.table.verticalScrollBar().setValue(sb)
         if hasattr(self, "player"):
             self.player.set_segments(segs)
@@ -1217,6 +1275,19 @@ class Main(QMainWindow):
         self.filling = False
         if keep_row is not None and 0 <= keep_row < len(segs):
             self.select_row(keep_row, seek=False)
+        elif sel0 and shown is not None and self.sel_rows() != sel0:
+            # 바뀐 줄만 새 칸으로 바꾸면 그 줄의 선택이 풀린다: 갱신 전 선택을 그대로 되살림(스크롤·재생 위치는 그대로)
+            sm, m = self.table.selectionModel(), self.table.model()
+            sel = QItemSelection()
+            for r in sel0:
+                if r < len(segs):
+                    sel.select(m.index(r, 0), m.index(r, m.columnCount() - 1))
+            sm.select(sel, QItemSelectionModel.ClearAndSelect)
+        self.load_panel()
+
+    def forget_row(self, r: int):
+        if 0 <= r < len(getattr(self, "_shown", [])):
+            self._shown[r] = None
 
     # 모든 편집은 여기로: 바꾸기 전·후를 찍어 되돌리기 기록에 넣는다
     def stack_for(self, path: str) -> QUndoStack:
@@ -1271,6 +1342,7 @@ class Main(QMainWindow):
         if self.filling or not self.cur:
             return
         r, c, v = it.row(), it.column(), it.text()
+        self.forget_row(r)                              # 표 칸이 자료와 달라졌음: 실패·무변경이면 다시 그려 되돌림
 
         def fn(segs, _d):
             s = segs[r]
@@ -1303,17 +1375,24 @@ class Main(QMainWindow):
             self.wave.tl.set_row(r)
             self.player.seek_to(segs[r]["start"], play=c in (C_NUM, C_ST, C_EN, C_FLAG))   # 글자 칸은 두 번 눌러 고치므로 바로 재생하지 않음
 
+    def select_only(self, r: int):
+        """그 한 줄만 고른다. QTableView.selectRow 는 그 순간 눌린 Ctrl·Shift 에 따라 더하거나 빼므로 쓰지 않는다."""
+        m = self.table.model()
+        self.table.selectionModel().setCurrentIndex(m.index(r, 0), QItemSelectionModel.NoUpdate)
+        self.table.selectionModel().select(QItemSelection(m.index(r, 0), m.index(r, m.columnCount() - 1)),
+                                           QItemSelectionModel.ClearAndSelect)
+
     def select_row(self, r: int, seek: bool = True):
         if 0 <= r < self.table.rowCount():
-            self.table.selectRow(r)
+            self.select_only(r)
             self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
             self.wave.tl.set_row(r)
             if seek:
                 self.player.seek_to(self.segs()[r]["start"], play=False)
 
     def on_play_row(self, r: int):
-        if r >= 0 and r < self.table.rowCount() and self.table.state() != QAbstractItemView.EditingState:
-            self.table.selectRow(r)
+        if r >= 0 and r < self.table.rowCount() and self.table.state() != QAbstractItemView.EditingState and not self.edp.has_focus():
+            self.select_only(r)
             self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
             self.wave.tl.sel_row = r
 
@@ -1332,6 +1411,7 @@ class Main(QMainWindow):
         """타임라인에서 끄는 동안 표의 시작·끝 칸을 실시간으로 보여 준다(자료는 놓을 때 한 번 바뀜 → 되돌리기 1단계)."""
         if not (0 <= r < self.table.rowCount()):
             return
+        self.forget_row(r)                              # 놓았는데 바뀐 게 없으면 다음 fill_table 이 원래 값으로 되돌리게
         self.filling = True
         try:
             for c, v in ((C_ST, a), (C_EN, b)):
@@ -1387,6 +1467,7 @@ class Main(QMainWindow):
         m.addAction(f"선택한 {len(rows)}줄 삭제   (Delete)", self.delete_rows).setEnabled(bool(rows))
         m.addSeparator()
         m.addAction("재생 위치에서 둘로 나누기", lambda: self.split_row(True)).setEnabled(r >= 0)
+        m.addAction("편집 영역 커서 위치에서 둘로 나누기   (Ctrl+Alt+V)", self.split_cursor).setEnabled(r >= 0)
         m.addAction("가운데에서 둘로 나누기", lambda: self.split_row(False)).setEnabled(r >= 0)
         m.addAction("선택한 줄 합치기" if len(rows) > 1 else "다음 줄과 합치기", self.merge_rows).setEnabled(r >= 0 and r + 1 < len(self.segs()) or len(rows) > 1)
         m.addSeparator()
@@ -1442,11 +1523,192 @@ class Main(QMainWindow):
 
     # ---------- 이동·반복 ----------
     def step_row(self, d: int):
+        """Alt+↑/↓: 표·편집 영역에서 고치던 글자를 먼저 확정하고 앞/다음 줄로."""
+        if self.flush_edits():
+            QTimer.singleShot(0, lambda: self.step_row(d))       # 확정 뒤의 표 갱신(singleShot)이 끝난 다음 이동
+            return
         segs = self.segs()
         if segs:
             rows = self.sel_rows()
             cur = rows[0] if rows else edit.at_time(segs, self.player.mp.position() / 1000)
             self.select_row(min(max(cur + d, 0), len(segs) - 1))
+
+    # ---------- 편집 영역·타이밍 키(Subtitle Edit 방식) ----------
+    def flush_edits(self) -> bool:
+        """표 안 편집기와 편집 영역에서 고치던 글자를 확정한다. 확정한 게 있으면 True."""
+        did = False
+        if self.table.state() == QAbstractItemView.EditingState:
+            w = QApplication.focusWidget()
+            if w is not None and self.table.isAncestorOf(w):
+                d = self.table.itemDelegate()
+                d.commitData.emit(w)
+                d.closeEditor.emit(w)
+                did = True
+        if self.edp.dirty():
+            did = self.commit_panel() or did
+        return did
+
+    def load_panel(self):
+        """고른 줄이 바뀌면 편집 영역에 보여 준다. 입력 중이던 글자는 다른 줄로 가기 전에 확정한다."""
+        if not hasattr(self, "edp"):
+            return
+        rows = self.sel_rows()
+        r = rows[0] if rows else -1
+        if self.edp.dirty():
+            if self.edp.row == r:
+                return                                  # 같은 줄: 입력 중인 글자를 덮어쓰지 않음
+            self.commit_panel()
+        segs = self.segs()
+        self.edp.load(r, segs[r] if 0 <= r < len(segs) else None)
+
+    def commit_panel(self) -> bool:
+        """편집 영역의 값을 자료와 비교해 바뀐 것만 한 번에 반영(되돌리기 1단계).
+        선택은 건드리지 않는다(row=-1): 다른 줄을 눌러 확정될 때 선택이 원래 줄로 되돌아가지 않게."""
+        r, segs = self.edp.row, self.segs()
+        if not (0 <= r < len(segs)) or not self.cur:
+            return False
+        v, s = self.edp.values(), segs[r]
+        try:
+            st, en = round(parse_ts(v["start"]), 3), round(parse_ts(v["end"]), 3)
+        except ValueError:
+            self.log(f"시각 형식이 맞지 않습니다: {v['start']} / {v['end']} (예: 00:01:02.500)")
+            self.edp.load(r, s)
+            return False
+        txt, tr = subtitle.tidy(v["text"]), subtitle.tidy(v["tr"])
+        if (st, en, txt, tr) == (round(s["start"], 3), round(s["end"], 3), s.get("text") or "", s.get("tr") or ""):
+            self.edp.load(r, s)
+            return False
+
+        def fn(sg, _d):
+            x = sg[r]
+            if en <= st:
+                raise ValueError(f"끝({ts(en)})이 시작({ts(st)})보다 빠릅니다")
+            if tr != (x.get("tr") or ""):
+                x["tr_flag"] = ""
+            x.update(start=st, end=en, text=txt, tr=tr, edited=True)
+        ok = self.apply(fn, f"{r + 1}번 편집 영역에서 고침")
+        segs = self.segs()
+        if 0 <= r < len(segs):
+            self.edp.load(r, segs[r])
+        return ok
+
+    def nudge_time(self, key: str, ms: int):
+        self.commit_panel()
+        r, segs = self.edp.row, self.segs()
+        if not (0 <= r < len(segs)):
+            return
+
+        def fn(sg, _d):
+            x = sg[r]
+            x[key] = round(max(0.0, x[key] + ms / 1000), 3)
+            if x["end"] <= x["start"]:
+                raise ValueError("끝이 시작보다 빨라집니다")
+            x["edited"] = True
+        self.apply(fn, f"{r + 1}번 {'시작' if key == 'start' else '끝'} {ms:+d}ms")
+        segs = self.segs()
+        self.edp.load(r, segs[r])
+
+    def split_cursor(self):
+        """커서 위치에서 나누기(Ctrl+Alt+V): 표 안 편집기면 그 칸의 커서, 아니면 편집 영역의 마지막 커서."""
+        w = QApplication.focusWidget()
+        if isinstance(w, LineEditor) and self.table.state() == QAbstractItemView.EditingState:
+            r, col, pos = self.table.currentRow(), self.table.currentColumn(), w.textCursor().position()
+            tp, rp = (pos, None) if col == C_TXT else (None, pos)
+            self.flush_edits()
+        else:
+            tp, rp = self.edp.cursor()
+            self.commit_panel()
+            r = self.edp.row
+        segs = self.segs()
+        if not (0 <= r < len(segs)):
+            return
+        t = self.player.mp.position() / 1000
+        t = t if segs[r]["start"] < t < segs[r]["end"] else None
+        if self.apply(lambda sg, _d: edit.split_seg(sg, r, tp, rp, t), f"{r + 1}번 커서에서 나누기", r):
+            self.log(f"{r + 1}번 줄을 " + ("재생 위치" if t is not None else "글자 비율") + " 시각에서 나눴습니다.")
+
+    def target_row(self) -> int:
+        rows = self.sel_rows()
+        if rows:
+            return rows[0]
+        return self.player.find(self.player.mp.position() / 1000, nearest=True)
+
+    def mark_sel(self, start: bool):
+        """F11/F12 · Ctrl+[ / ]: 지금 재생 위치를 고른 줄의 시작/끝으로(고른 줄이 없으면 재생 중인 줄)."""
+        self.flush_edits()
+        r = self.target_row()
+        if 0 <= r < len(self.segs()):
+            self.set_time(r, 1 if start else 2, self.player.mp.position() / 1000)
+
+    def mark_end_next(self):
+        """F10: 지금 위치를 고른 줄의 끝으로 하고 다음 줄로(재생은 그대로)."""
+        self.flush_edits()
+        r = self.target_row()
+        if 0 <= r < len(self.segs()):
+            self.set_time(r, 2, self.player.mp.position() / 1000)
+            if r + 1 < len(self.segs()):
+                QTimer.singleShot(0, lambda: self.select_row(r + 1, seek=False))
+
+    def mark_start_shift(self):
+        """F9: 지금 위치를 고른 줄의 시작으로 하고, 그 뒤 줄 전부를 같은 만큼 옮긴다(한 지점부터 밀린 싱크 고치기)."""
+        self.flush_edits()
+        r, segs = self.target_row(), self.segs()
+        if not (0 <= r < len(segs)):
+            return
+        dt = round(self.player.mp.position() / 1000 - segs[r]["start"], 3)
+        if dt and self.apply(lambda sg, _d: edit.shift(sg, list(range(r, len(sg))), dt), f"{r + 1}번부터 {dt * 1000:+.0f}ms 이동", r):
+            self.log(f"{r + 1}번부터 끝까지 {dt * 1000:+.0f}ms 옮겼습니다.")
+
+    def play_sel(self):
+        r = self.target_row()
+        if 0 <= r < len(self.segs()):
+            self.player.seek_to(self.segs()[r]["start"], play=True)
+
+    def next_issue(self, d: int):
+        """F8 / Shift+F8: 자막 기준 검사에 걸린 다음/앞 줄로."""
+        segs = self.segs()
+        bad = sorted({i for i, _ in edit.check(segs)})
+        if not bad:
+            self.log("자막 기준에 걸린 줄이 없습니다.")
+            return
+        rows = self.sel_rows()
+        cur = rows[0] if rows else -1
+        nxt = [i for i in bad if i > cur] if d > 0 else [i for i in bad if i < cur][::-1]
+        self.select_row((nxt or (bad if d > 0 else bad[::-1]))[0])
+
+    def step_frame(self, d: int):
+        """, / . : 한 프레임 앞/뒤(재생 중이면 멈춤). 프레임 수는 영상 정보에서, 없으면 30fps."""
+        mp = self.player.mp
+        if not self.player.path:
+            return
+        if mp.playbackState() == type(mp).PlaybackState.PlayingState:
+            mp.pause()
+        fps = self.player.fps()
+        mp.setPosition(max(0, round(mp.position() + d * 1000 / fps)))
+
+    def tick_playhead(self):
+        """재생 중 위치선 보간: 위치 알림(10fps 영상이면 100ms 간격) 사이를 16ms 마다 채워 부드럽게."""
+        mp = self.player.mp
+        if mp.playbackState() != type(mp).PlaybackState.PlayingState:
+            self.ph_timer.stop()
+            return
+        base_ms, base_t = self.ph_base
+        t = base_ms / 1000 + min(time.monotonic() - base_t, 0.25) * mp.playbackRate()
+        shown = self.ph_shown
+        if shown - 0.15 < t < shown:
+            t = shown                                   # 위치 알림이 약간 늦게 와도 위치선이 뒤로 떨리지 않게
+        self.ph_shown = t
+        self.wave.tl.set_pos(t, mp.duration() / 1000)
+
+    def on_pos_base(self, ms: int):
+        self.ph_base = (ms, time.monotonic())
+        mp = self.player.mp
+        playing = mp.playbackState() == type(mp).PlaybackState.PlayingState
+        if not (playing and self.ph_shown - 0.15 < ms / 1000 < self.ph_shown):
+            self.ph_shown = ms / 1000                   # 멈춤·탐색은 바로 그 위치로
+            self.wave.tl.set_pos(ms / 1000, mp.duration() / 1000)
+        if mp.playbackState() == type(mp).PlaybackState.PlayingState and not self.ph_timer.isActive():
+            self.ph_timer.start()
 
     def loop_row(self):
         rows = self.sel_rows()
@@ -1565,7 +1827,7 @@ class Main(QMainWindow):
         self.wave.tl.set_pos(t, self.player.mp.duration() / 1000)
         if segs:
             r = edit.at_time(segs, t)
-            self.table.selectRow(r)
+            self.select_only(r)
             self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
             self.wave.tl.set_row(r)
 
