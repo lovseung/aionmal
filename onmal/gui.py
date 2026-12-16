@@ -1895,7 +1895,7 @@ class Main(QMainWindow):
         self.undo.canRedoChanged.connect(lambda ok: self.b_redo.setEnabled(ok and not self.proc))
         self.b_tools = QToolButton()
         self.b_tools.setText("도구 ▾")
-        self.b_tools.setToolTip( "<b>자막 도구</b><br>자막 기준 검사, 시간 일괄 이동, 간격 정리, 자막 불러오기, 소리 편집 내보내기")
+        self.b_tools.setToolTip( "<b>자막 도구</b><br>자막 기준 검사, 시간 일괄 이동, 간격 정리, 자막 불러오기, AI 문맥 교정, 소리 편집 내보내기")
         m = QMenu(self)
         m.addAction("자막 기준 검사(겹침·길이·줄 길이·읽기 속도)", self.run_check)
         m.addAction("전체 시간 이동…", lambda: self.shift_dialog(False))
@@ -1904,6 +1904,9 @@ class Main(QMainWindow):
         m.addSeparator()
         m.addAction("자막 불러오기 → 원문(SRT/VTT)…", lambda: self.import_subs("text"))
         m.addAction("자막 불러오기 → 번역(시간 맞춰 채움)…", lambda: self.import_subs("tr"))
+        m.addSeparator()
+        m.addAction("AI 문맥 교정 — 전체…", lambda: self.open_review(False))
+        m.addAction("AI 문맥 교정 — 선택한 줄…", lambda: self.open_review(True))
         m.addSeparator()
         m.addAction("소리 편집 반영한 오디오 내보내기(WAV)…", self.export_audio)
         m.addAction("소리 편집 반영한 새 영상 만들기…", lambda: self.export_video(False))
@@ -2061,6 +2064,18 @@ class Main(QMainWindow):
                     s["tr"], s["tr_flag"], s["edited"] = best["text"], "", True
         if self.apply(fn, f"자막 불러오기({'원문' if field == 'text' else '번역'})"):
             self.log(f"자막 불러옴: {Path(f).name} ({len(cues)}줄 → {'원문' if field == 'text' else '번역'})")
+
+    def open_review(self, selected: bool):
+        """AI 문맥 교정 창(번역문만, 제안을 골라 적용). 원문·시각은 바꾸지 않는다."""
+        if not self.cur or not any((s.get("tr") or "").strip() for s in self.segs()):
+            QMessageBox.information(self, "AI 문맥 교정", "번역된 자막이 없습니다. 먼저 번역하세요.")
+            return
+        rows = self.sel_rows() if selected else None
+        if selected and not rows:
+            QMessageBox.information(self, "AI 문맥 교정", "표에서 교정할 줄을 먼저 고르세요.")
+            return
+        from .review_ui import ReviewDialog
+        ReviewDialog(self, rows).exec()
 
     # ---------- 소리 편집(비파괴) ----------
     def on_audio_op(self, op: str, a: float, b: float):
