@@ -10,7 +10,8 @@ def test_user_instructions_override_base_rules():
     from onmal.translate import build_prompt
     p = build_prompt("Hmm.", "ko", [], {"instructions": "감탄사는 번역하지 말 것\n\n반말로"})
     assert "override every other rule" in p and "- 감탄사는 번역하지 말 것\n- 반말로" in p and "output nothing" in p
-    assert "USER INSTRUCTIONS" not in build_prompt("Hmm.", "ko", [], {})          # 지시문이 없으면 그대로
+    assert "USER INSTRUCTIONS" not in build_prompt("Hmm.", "ko", [], {"skip_interj": False})   # 지시문이 없으면 그대로
+    assert "translate it together with the sentence" in build_prompt("あっ、そこ", "ko", [], {})    # 기본: 문장 속 감탄사는 함께 번역
 
 
 def test_is_interj():
@@ -22,13 +23,13 @@ def test_is_interj():
     assert [x for x in yes if not is_interj(x)] == [] and [x for x in no if is_interj(x)] == []
 
 
-def test_skip_interj_lines_left_empty_without_flag():
+def test_skip_interj_lines_keep_source_without_flag():
     from onmal.translate import translate_segments
     segs = [{"text": t, "lang": "en"} for t in ("Hmm.", "Oh, don't listen to him.", "Wow.")]
     srv = FakeServer()
     translate_segments(srv, segs, "ko", opts={"use_glossary": False, "skip_interj": True})
-    assert [s["tr"] for s in segs] == ["", "[Oh, don't listen to him.]", ""] and not any(s.get("tr_flag") for s in segs)
+    assert [s["tr"] for s in segs] == ["Hmm.", "[Oh, don't listen to him.]", "Wow."] and not any(s.get("tr_flag") for s in segs)  # 원문 그대로
     assert [src for src, _ in srv.limits] == ["Oh, don't listen to him."]          # 감탄사 줄은 모델에 보내지 않음
     segs2 = [{"text": "Hmm.", "lang": "en"}]
-    translate_segments(FakeServer(), segs2, "ko", opts={"use_glossary": False})      # 끄면 예전처럼 번역
+    translate_segments(FakeServer(), segs2, "ko", opts={"use_glossary": False, "skip_interj": False})      # 끄면 예전처럼 번역
     assert segs2[0]["tr"] == "[Hmm.]"
