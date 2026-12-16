@@ -49,6 +49,7 @@ def test_suggestions_validate_and_classify():
     out, bad = review.suggestions(segs, [0, 1, 2], arr)
     assert [o["row"] for o in out] == [0] and out[0]["kind"] == "cut" and out[0]["old"].startswith("거짓이")
     assert any("범위 밖" in b for b in bad) and any("형식" in b for b in bad)
+    assert review.suggestions([seg("x", "가")], [0], [{"id": 1, "tr": "tr"}])[0] == []          # 키 이름은 교정안 아님
     out, _ = review.suggestions([seg("Home.", "집")], [0], [{"id": 1, "tr": "우리 집으로 가자"}])
     assert out[0]["kind"] == "big"
     out, _ = review.suggestions([seg("Okay", "알았어 그래")], [0], [{"id": 1, "tr": "알았어, 그래"}])
@@ -138,6 +139,9 @@ def test_parse_salvage_broken_key():
     assert review.parse(out) == [{"id": 3, "tr": "보지, 벌써 질척하네", "type": "meaning", "reason": "강화"},
                                  {"id": 5, "tr": "자지 빨아, 빨리", "type": "meaning", "reason": "성적인 단어 강화"}]
     assert review.parse("[ 고칠 것 없음") is None
+    out = '[\n  {"id": 8, "tr": "가줘", "type": "meaning"},\n  {"id": 9,": "tr": "자지 빨아, 빨리", "type": "meaning", "reason": "구체화"},\n  {"id": 10, "tr": "곤란해요"}\n]'
+    assert review.parse(out) == [{"id": 8, "tr": "가줘", "type": "meaning"}, {"id": 9, "tr": "자지 빨아, 빨리", "type": "meaning", "reason": "구체화"},
+                                 {"id": 10, "tr": "곤란해요"}]
 
 
 def test_run_redo_soft():
@@ -163,6 +167,71 @@ def test_tidy_notes_and_context_form():
         '부르는 말:\n- 안나가 아빠를 부를 때: "아빠"'
     p = review.context_prompt(SEGS, "ko")
     assert "부르는 말:" in p and "그녀" in p and "no LaTeX" in p and "반말 or 존댓말" in p
+
+
+def test_context_speaker_labels():
+    segs = [dict(seg("行こう", "가자"), spk="SPEAKER_00"), dict(seg("うん", "응"), spk="SPEAKER_01")]
+    p = review.context_prompt(segs, "ko")
+    assert "1. [SPEAKER_00] 行こう" in p and "2. [SPEAKER_01] うん" in p and "speaker separation" in p
+    assert "speaker separation" not in review.context_prompt([seg("行こう", "가자")], "ko")
+
+
+def test_user_words(tmp_path=None):
+    import tempfile
+    path = Path(tempfile.mkdtemp()) / "w.json"
+    assert review.strength("이 개돼지야") == 0 and review.heat("豚め", "이 개돼지야", "이 녀석아") == ""
+    review.save_words(path, ["개돼지", "씨발"], ["豚め"])                     # '씨발'은 기본 목록과 겹침 → 한 번만 셈
+    try:
+        assert review.load_words(path) == {"ko": ["개돼지", "씨발"], "src": ["豚め"]}
+        assert review.strength("이 개돼지야") == 1 and review.strength("씨발") == 1
+        assert review.heat("豚め", "이 개돼지야", "이 녀석아") == "soft"            # 사용자 낱말로 순화를 잡음
+        assert review.heat("豚め", "이 녀석아", "이 개돼지야") == ""               # 원문 낱말이 있으니 되살림
+        assert review.heat("行こう", "가자", "가자 개돼지야") == "hot"
+    finally:
+        review.set_words([], [])
+    assert review.strength("이 개돼지야") == 0
+    assert review.load_words(Path(tempfile.mkdtemp()) / "없음.json") == {"ko": [], "src": []}
+
+
+def test_run_done_callback_and_compare():
+    segs = [seg(f"文{i}。", f"문장{i}", i) for i in range(15)]
+    done = []
+    review.run(Fake([]), segs, list(range(15)), "", "ko", done=done.append)
+    assert [i for b in done for i in b] == list(range(15)) and len(done) == 2
+    fake = Fake([json.dumps([{"id": 1, "tr": "keep안"}]), json.dumps([{"id": 1, "tr": "free안"}, {"id": 2, "tr": "free2"}])])
+    res = review.compare(fake, segs, [0, 1], "", "ko", ["keep", "free"])
+    assert {k: {r: g["new"] for r, g in v.items()} for k, v in res.items()} == {"keep": {0: "keep안"}, "free": {0: "free안", 1: "free2"}}
+    assert review.STYLES["free"][1] in fake.prompts[1] and review.STYLES["free"][1] not in fake.prompts[0]
+
+
+def test_mt_too_long_and_retry():
+    from onmal import translate
+    assert translate.too_long("いいよ", "좋아요\n이렇게 말하며 무라사키는 손끝으로 아들의 머리를 쓰다듬었다", "ja")
+    assert translate.too_long("はい。", "네.\n\n아, 네.\n\n오, 오.\n\n응", "ja")
+    assert not translate.too_long("あっ、あんっ、そこ気持ちいい", "아, 앙, 거기 기분 좋아", "ja")
+    assert not translate.too_long("嘘", "거짓말이지?", "ja")
+    assert not translate.too_long("Fuck, that feels so good.", "씨발, 너무 좋아", "en")
+    assert translate.too_long("Okay.", "알았어. 그는 문을 닫고 천천히 방을 나서며 혼잣말을 중얼거렸다", "en")
+    assert translate.check("いいよ", "좋아\n그는 웃었다\n비가 왔다\n둘은 말이 없었다", target="ko", src_lang="ja") == translate.ADDED
+
+    class Srv:
+        parallel = 1
+
+        def __init__(self, replies):
+            self.replies, self.prompts = list(replies), []
+
+        def chat_ex(self, prompt, _mx):
+            self.prompts.append(prompt)
+            return self.replies.pop(0), "stop"
+    segs = [{"start": 0, "end": 1, "text": "いいよ。", "lang": "ja"}, {"start": 2, "end": 3, "text": "行こう。", "lang": "ja"}]
+    srv = Srv(["좋아\n그는 창밖을 보며 웃었다\n비가 내렸다", "좋아", "가자"])
+    translate.translate_segments(srv, segs, "ko", opts={"glossary": []})
+    assert segs[0]["tr"] == "좋아" and segs[0]["tr_flag"] == "" and segs[1]["tr"] == "가자"
+    assert translate.STRICT in srv.prompts[1] and translate.STRICT not in srv.prompts[0]    # 덧붙임 의심일 때만 엄격 지시로 다시
+    segs = [{"start": 0, "end": 1, "text": "いいよ。", "lang": "ja"}]
+    srv = Srv(["좋아\n그는 웃었다\n비가 왔다", "좋아\n그는 웃었다\n비가 왔다\n둘은 말이 없었다"])
+    translate.translate_segments(srv, segs, "ko", opts={"glossary": []})
+    assert segs[0]["tr_flag"] == translate.ADDED and segs[0]["tr"].count("\n") == 2       # 다시 해도 길면 짧은 쪽 + 표시
 
 
 def test_run_cancel():

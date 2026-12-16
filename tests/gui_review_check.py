@@ -74,7 +74,7 @@ tr0 = [s["tr"] for s in S()]
 
 
 def run(dlg, task, limit=900):
-    dlg.start(task)
+    dlg.start(task, resume=False) if task == "review" else dlg.start(task)   # 1.19 이어서 교정 확인 창 없이 처음부터
     wait(300)
     t0 = time.time()
     while dlg.job is not None and time.time() - t0 < limit:
@@ -164,6 +164,7 @@ ok("문맥 메모가 파일에 기억됨", "타쿠야" in w.files[p].get("review
 dlg2 = ReviewDialog(w, [BAD_ADDED, BAD_LEVEL])
 dlg2.show()
 ok("다시 열면 문맥 메모가 채워져 있음", "타쿠야" in dlg2.notes.toPlainText())
+ok("1.19 이어서 교정: 앞의 전체 교정에서 검토한 두 줄을 ‘검토함’으로 앎", dlg2.done_rows == {BAD_ADDED, BAD_LEVEL}, str(dlg2.done_rows))
 sec = run(dlg2, "review")
 rows2 = sorted(it["row"] for it in dlg2.items)
 ok(f"선택한 2줄만 교정({sec:.0f}초)", rows2 and set(rows2) <= {BAD_ADDED, BAD_LEVEL}, f"{[r + 1 for r in rows2]} / {dlg2.lbl.text()} / 대상 {dlg2.rows}")

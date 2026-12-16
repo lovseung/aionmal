@@ -58,7 +58,10 @@ def one_line(s: str) -> str:
 
 
 def context_prompt(segs: list[dict], tgt: str, limit: int = 300) -> str:
-    dump = "\n".join(f"{i + 1}. {one_line(s.get('text'))}" for i, s in enumerate(segs[:limit]) if (s.get("text") or "").strip())
+    # Ver 1.19: 화자 분리 결과가 있으면 줄마다 [화자 번호] 를 붙여 누가 말하는지 알려 준다
+    dump = "\n".join(f"{i + 1}. {'[' + s['spk'] + '] ' if s.get('spk') else ''}{one_line(s.get('text'))}"
+                     for i, s in enumerate(segs[:limit]) if (s.get("text") or "").strip())
+    spk = any(s.get("spk") for s in segs[:limit])
     lvl = "반말 or 존댓말" if tgt == "ko" else f"the speech level in {LANG_NAMES.get(tgt, tgt)}"
     # Ver 1.18: 자유 형식이면 마크다운·LaTeX(\rightarrow)·영어가 섞이고 '그녀'처럼 부르는 말이 아닌 것도 호칭에 넣었다(사용자 지적) → 고정 양식
     return ("Below is a subtitle dialogue (source language). Summarize it for a subtitle editor in plain Korean, using EXACTLY this "
@@ -70,7 +73,10 @@ def context_prompt(segs: list[dict], tgt: str, limit: int = 300) -> str:
             "Rules: list only what the dialogue shows. '부르는 말' is only the word a speaker actually says when calling or "
             "addressing the other person in direct speech (never a third-person word like 그녀, 그, 아내). One line per pair. "
             "List each person only once. Leave out a 부르는 말 line unless that exact word is spoken to that person in the dialogue. "
-            "Write 불분명 when it is not clear. Do not invent names that are not in the text. At most 14 lines in total.\n\n" + dump)
+            "Write 불분명 when it is not clear. Do not invent names that are not in the text. At most 14 lines in total.\n"
+            + ("Lines start with a [speaker label] from automatic speaker separation (it can be wrong at times): use it to tell "
+               "who is speaking, and in 인물 write the label next to each person, e.g. '- 안나 [SPEAKER_01]: 여자, …'.\n" if spk else "")
+            + "\n" + dump)
 
 
 def tidy_notes(text: str) -> str:
@@ -157,20 +163,26 @@ def parse(out: str) -> list | None:
     return salvage(out)
 
 
-# 항목 하나씩 살리기: Gemma 4 12B 가 노골적인 교정안에서 '"tr":' 글자를 빠뜨린 JSON({"id": 5,": "…") 을 같은 자리에서 되풀이(실측)
-_ITEM = re.compile(r'\{\s*"id"\s*:\s*(\d+)\s*,\s*"(?:tr|ko)?"?\s*:?\s*"((?:[^"\\]|\\.)*)"([^{}]*)\}')
+# 항목 하나씩 살리기: Gemma 4 12B 가 노골적인 교정안에서 JSON 을 깨뜨림(실측 두 모양: {"id": 5,": "…"} / {"id": 9,": "tr": "…"}).
+# 항목마다 "tr": "…" 를 먼저 찾고, 키가 아예 없을 때만 id 뒤 첫 문자열을 쓴다.
+_OBJ = re.compile(r'\{[^{}]*"id"\s*:\s*(\d+)[^{}]*\}')
+_STR = r'"((?:[^"\\]|\\.)*)"'
 
 
 def salvage(out: str) -> list | None:
     if "[" not in out:
         return None
     arr = []
-    for m in _ITEM.finditer(out):
-        item = {"id": int(m.group(1)), "tr": json.loads('"' + m.group(2) + '"')}
+    for m in _OBJ.finditer(out):
+        body = m.group(0)
+        g = re.search(r'"(?:tr|ko)"\s*:\s*' + _STR, body) or re.search(r'"id"\s*:\s*\d+\s*,\s*"?\s*:?\s*' + _STR, body)
+        if not g:
+            continue
+        item = {"id": int(m.group(1)), "tr": json.loads('"' + g.group(1) + '"')}
         for k in ("type", "reason"):
-            g = re.search(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)"' % k, m.group(3))
-            if g:
-                item[k] = json.loads('"' + g.group(1) + '"')
+            x = re.search(r'"%s"\s*:\s*' % k + _STR, body)
+            if x:
+                item[k] = json.loads('"' + x.group(1) + '"')
         arr.append(item)
     return arr or None
 
@@ -196,8 +208,38 @@ _SRC_STRONG = re.compile(r"fuck|shit|bitch|cunt|dick|cock|pussy|asshole|slut|who
                          r"変態|ビッチ|てめえ|てめぇ|殺す|射精|中出し|操你|他妈|婊子|鸡巴|屄|putain|merde|salope|bite", re.I)
 
 
+_EXTRA: dict = {"ko": None, "src": None}      # 사용자가 더한 낱말(Ver 1.19, config/review_words.json)
+
+
+def set_words(ko: list[str], src: list[str]) -> None:
+    """사용자 수위 낱말 목록을 검사에 더한다(빈 목록이면 끔). 글자 그대로 찾는다(정규식 아님)."""
+    for k, words in (("ko", ko), ("src", src)):
+        words = sorted({w.strip() for w in words if w.strip()}, key=len, reverse=True)
+        _EXTRA[k] = re.compile("|".join(map(re.escape, words)), re.I) if words else None
+
+
+def load_words(path) -> dict:
+    try:
+        d = json.loads(open(path, encoding="utf-8").read())
+        return {"ko": [str(x) for x in d.get("ko", [])], "src": [str(x) for x in d.get("src", [])]}
+    except (OSError, ValueError, AttributeError):
+        return {"ko": [], "src": []}
+
+
+def save_words(path, ko: list[str], src: list[str]) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        json.dump({"ko": ko, "src": src}, f, ensure_ascii=False, indent=1)
+    set_words(ko, src)
+
+
 def strength(s: str) -> int:
-    return len(_KO_STRONG.findall(s or ""))
+    s = s or ""
+    n = len(_KO_STRONG.findall(s))
+    return n + (len(_EXTRA["ko"].findall(_KO_STRONG.sub("", s))) if _EXTRA["ko"] else 0)   # 기본 목록과 겹친 건 한 번만
+
+
+def src_strong(src: str) -> bool:
+    return bool(_SRC_STRONG.search(src or "") or (_EXTRA["src"] and _EXTRA["src"].search(src or "")))
 
 
 def heat(src: str, old: str, new: str, style: str = "keep", cut: bool = False) -> str:
@@ -207,10 +249,10 @@ def heat(src: str, old: str, new: str, style: str = "keep", cut: bool = False) -
     if "*" in new and "*" not in old:
         return "soft"
     if cut:
-        return "soft" if b == 0 and a > 0 and _SRC_STRONG.search(src or "") else ""
+        return "soft" if b == 0 and a > 0 and src_strong(src) else ""
     if b < a:
         return "soft"
-    if b > a and not _SRC_STRONG.search(src or ""):          # 원문에 강한 표현이 있으면 되살린 것, 없으면 덧붙인 것('더 강하게'도 같음)
+    if b > a and not src_strong(src):          # 원문에 강한 표현이 있으면 되살린 것, 없으면 덧붙인 것('더 강하게'도 같음)
         return "hot"
     return ""
 
@@ -232,7 +274,7 @@ def suggestions(segs: list[dict], ids: list[int], arr: list, style: str = "keep"
             continue
         old = segs[i].get("tr") or ""
         new = clean(raw, old)
-        if not new or new == old.strip():
+        if not new or new == old.strip() or new.lower() in ("tr", "ko", "id", "type", "reason", "src"):   # 깨진 JSON 의 키 이름
             continue
         seen.add(i)
         ratio = len(new) / max(len(old.strip()), 1)
@@ -261,7 +303,7 @@ def redo_soft(server, segs: list[dict], sugg: list[dict], style: str) -> list[di
 
 
 def run(server, segs: list[dict], rows: list[int], notes: str, tgt: str, emit=None, progress=None, cancelled=None,
-        style: str = "keep", custom: str = "", user: str = "") -> list[str]:
+        style: str = "keep", custom: str = "", user: str = "", done=None) -> list[str]:
     """rows 를 교정해 묶음마다 emit(제안 목록) 을 부른다. 형식이 틀린 응답은 한 번 다시 묻고, 그래도 틀리면 그 묶음은 건너뛴다(기록만)."""
     probs = []
     bs = batches(segs, rows)
@@ -282,6 +324,21 @@ def run(server, segs: list[dict], rows: list[int], notes: str, tgt: str, emit=No
             probs += [f"{ids[0] + 1}~{ids[-1] + 1}번: {b}" for b in bad]
             if emit and sugg:
                 emit(sugg)
+        if done:
+            done(ids)                                        # 이 묶음은 검토 끝(이어서 교정할 때 건너뜀)
         if progress:
             progress(k + 1, len(bs))
     return probs
+
+
+def compare(server, segs: list[dict], rows: list[int], notes: str, tgt: str, styles: list[str], custom: str = "", user: str = "",
+            cancelled=None) -> dict:
+    """같은 줄을 여러 스타일로 교정해 {스타일: {줄: 교정안}} 으로 돌려준다(제안이 없으면 그 줄은 빠짐 = 그대로)."""
+    res = {}
+    for st in styles:
+        if cancelled and cancelled():
+            break
+        got = []
+        run(server, segs, rows, notes, tgt, emit=got.extend, cancelled=cancelled, style=st, custom=custom, user=user)
+        res[st] = {g["row"]: g for g in got}
+    return res
