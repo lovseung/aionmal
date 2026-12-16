@@ -17,7 +17,7 @@ GLOSS = paths.CONFIG / "glossary.csv"
 MARK = paths.CONFIG / "glossary_starter_ver.txt"
 STYLES = ["", "반말 — 친구·연인끼리 편한 말투", "존댓말 — 처음 만난 사이", "거칠고 저속한 말투", "속삭이듯 야하고 끈적한 말투",
           "명령조·가학적인 말투"]
-FIELDS = ("intensity", "polish", "no_period", "style", "instructions", "background", "use_glossary", "skip_interj")
+FIELDS = ("intensity", "polish", "no_period", "style", "instructions", "background", "use_glossary")
 
 
 def _read() -> dict:
@@ -57,8 +57,6 @@ def summary(o: dict) -> str:
         parts.append("문체: " + o["style"].split(" — ")[0])
     if o["instructions"].strip():
         parts.append(f"지시 {len([x for x in o['instructions'].splitlines() if x.strip()])}줄")
-    if o.get("skip_interj"):
-        parts.append("감탄사 줄 원문 유지")
     if o["use_glossary"]:
         parts.append(f"용어집 {len(o['glossary'])}개")
     return " · ".join(parts)
@@ -150,12 +148,7 @@ class PromptDialog(QDialog):
         self.ck_gloss = QCheckBox("용어집 사용")
         self.ck_gloss.setToolTip("<b>용어집 사용</b><br>원문에 용어집 단어가 나오면 정해 둔 번역을 쓰게 합니다(그 문장에 나온 단어만 전달).<br>"
                                  "번역에 정한 말이 없으면 표에 ‘⚠ 용어집 미적용’으로 표시합니다.")
-        self.ck_interj = QCheckBox("신음·감탄사만 있는 줄은 번역하지 않음")
-        self.ck_interj.setToolTip("<b>신음·감탄사만 있는 줄은 번역하지 않음</b> (기본 켬)<br>원문 줄 전체가 감탄사·신음뿐이면 번역 모델에 보내지 않고 "
-                                  "<b>원문 그대로</b> 둡니다.<br>예) あっ / あっあっ / んっ / はぁ / Hmm. / Oh. → 원문 그대로<br>"
-                                  "뜻이 있는 문장이 이어지면 감탄사까지 함께 번역합니다.<br>예) あっ、そこ気持ちいい → 아, 거기 기분 좋아<br>"
-                                  "번역 모델은 ‘번역하지 말 것’ 지시를 잘 지키지 못해 프로그램이 직접 거릅니다.")
-        for c in (self.ck_polish, self.ck_period, self.ck_gloss, self.ck_interj):
+        for c in (self.ck_polish, self.ck_period, self.ck_gloss):
             v.addWidget(c)
         row = QHBoxLayout()
         row.addWidget(QLabel("문체"))
@@ -235,7 +228,6 @@ class PromptDialog(QDialog):
         self.ck_polish.setChecked(bool(o["polish"]))
         self.ck_period.setChecked(bool(o["no_period"]))
         self.ck_gloss.setChecked(bool(o["use_glossary"]))
-        self.ck_interj.setChecked(bool(o["skip_interj"]))
         self.cb_style.setCurrentText(o["style"])
         self.ed_inst.setPlainText(o["instructions"])
         self.ed_bg.setPlainText(o["background"])
@@ -243,7 +235,6 @@ class PromptDialog(QDialog):
     def opts(self) -> dict:
         return {"intensity": "boost" if self.rb_boost.isChecked() else "faithful", "polish": self.ck_polish.isChecked(),
                 "no_period": self.ck_period.isChecked(), "use_glossary": self.ck_gloss.isChecked(),
-                "skip_interj": self.ck_interj.isChecked(),
                 "style": self.cb_style.currentText().strip(), "instructions": self.ed_inst.toPlainText(),
                 "background": self.ed_bg.toPlainText()}
 
