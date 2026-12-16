@@ -63,7 +63,7 @@ m = models.CATALOG[key]
 summary = {}
 with LlamaServer(models.path(key), gpu_layers=None if m.get("fit") else 99, ctx=8192,
                  gen={**(m.get("gen") or {}), **review.GEN}, system=review.SYSTEM, parallel=1) as srv:
-    for st in ("keep", "boost", "natural", "free", "literal", "custom"):
+    for st in ("keep", "boost", "natural", "free", "boost_free", "keep_free", "literal", "custom"):
         t0 = time.time()
         got = review_all(srv, st, CUSTOM if st == "custom" else "")
         soft = [g for g in got.values() if g["kind"] == "soft"]
@@ -93,11 +93,13 @@ with LlamaServer(models.path(key), gpu_layers=None if m.get("fit") else 99, ctx=
     amt = {review.STYLES[st][0]: round(change(st), 2) for st in summary}
     print("  직역투 3줄 바뀐 정도:", amt, flush=True)
     ok("‘의역 추가’가 ‘원문 충실 번역’보다 직역투를 더 크게 바꿈", change("free") > change("literal"), str(amt))
+    ok("‘더 강하게 + 의역 추가’가 ‘원문 충실 번역’보다 직역투를 더 크게 바꿈", change("boost_free") > change("literal"), str(amt))
+    ok("‘원문 수위 유지 + 의역 추가’가 ‘원문 충실 번역’보다 직역투를 더 크게 바꿈", change("keep_free") > change("literal"), str(amt))
     texts = {st: tuple(sorted((k, g["new"]) for k, g in got.items())) for st, got in summary.items()}
-    print(f"  서로 다른 결과: {len(set(texts.values()))}/6 (참고)", flush=True)
+    print(f"  서로 다른 결과: {len(set(texts.values()))}/8 (참고)", flush=True)
     got = review_all(srv, "keep", "", USER)
     g = got.get(("ja", 2))
     ok("번역 지시문(사용자 지시)이 기본 스타일에서도 최우선 적용(‘질척하네’)", g and "질척" in g["new"], g and g["new"])
-print(f"  6개 스타일 전체에서 다시 묻기 후에도 순해진 교정안: {sum(SOFT_TOTAL)}줄 (참고)")
+print(f"  8개 스타일 전체에서 다시 묻기 후에도 순해진 교정안: {sum(SOFT_TOTAL)}줄 (참고)")
 print(f"\n== 교정 스타일 시험: {len(RES)}개 중 통과 {sum(RES)}, 실패 {len(RES) - sum(RES)} ==")
 sys.exit(0 if all(RES) else 1)

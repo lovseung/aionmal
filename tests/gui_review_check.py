@@ -87,8 +87,19 @@ dlg = ReviewDialog(w, None)
 dlg.show()
 ok("교정 모델 목록에 지시를 따르는 모델만(Hy-MT3 없음), 기본 Gemma 4 12B",
    dlg.cb_model.count() > 0 and dlg.cb_model.findData("hy-mt3-7b") < 0 and dlg.cb_model.currentData() == "gemma4-12b", dlg.cb_model.currentData())
-ok("교정 스타일 6개, 기본 ‘원문 수위 유지’, 사용자 지정 칸은 꺼져 있음",
-   dlg.cb_style.count() == 6 and dlg.cb_style.currentData() == "keep" and not dlg.ed_custom.isEnabled())
+dlg.split.setSizes([400, 400])
+wait(100)
+h1 = dlg.notes.height()
+dlg.close()
+wait(100)
+dlg = ReviewDialog(w, None)
+dlg.show()
+wait(200)
+ok("문맥 정리 칸 높이를 경계선으로 바꿀 수 있고(최대 높이 제한 없음), 다시 열면 기억",
+   h1 > 300 and dlg.notes.maximumHeight() > 10000 and abs(dlg.notes.height() - h1) < 30, f"{h1} → {dlg.notes.height()}")
+dlg.split.setSizes([170, 600])
+ok("교정 스타일 8개(더 강하게 + 의역 추가, 원문 수위 유지 + 의역 추가 포함), 기본 ‘원문 수위 유지’, 사용자 지정 칸은 꺼져 있음",
+   dlg.cb_style.count() == 8 and dlg.cb_style.findData("boost_free") >= 0 and dlg.cb_style.findData("keep_free") >= 0 and dlg.cb_style.currentData() == "keep" and not dlg.ed_custom.isEnabled())
 from onmal import prompt_ui  # noqa: E402
 _lo = prompt_ui.load_opts
 prompt_ui.load_opts = lambda: {**_lo(), "instructions": "‘응’은 번역하지 말 것", "style": "거친 반말"}
