@@ -1,4 +1,4 @@
-"""ASR 비교 시험(runtime 의 python 으로 실행): runtime\\python.exe tools\\bench_asr.py <qwen|whisper> <결과 폴더>
+"""ASR 비교 시험(runtime 의 python 으로 실행): runtime\\python.exe tools\\bench_asr.py <qwen|whisper|cohere> <결과 폴더>
 - FLEURS(ko/ja/zh/en 각 40문장, 정답 있음): 언어 자동 감지로 인식 → CER(ko/ja/zh), WER(en), 감지 정확도
 - 검열 시험(cache/uncensored_wav, ko/en 합성음): keep 단어가 인식 결과에 그대로 있는지, 별표가 있는지
 - 속도(RTF = 처리시간/음성길이), 최대 VRAM(nvidia-smi 표본)
@@ -48,6 +48,16 @@ if ENGINE == "qwen":
     def rec(files):
         res = m.transcribe(files, language=None)
         return [(CODE.get(r.language.split(",")[0].strip().lower(), r.language), r.text) for r in res]
+elif ENGINE == "cohere":
+    from onmal import asr
+    eng = asr.CohereEngine()               # 프로그램과 같은 경로(언어 감지 → 인식). 첫 파일에서 모델을 올린다
+
+    def rec(files):
+        out = []
+        for f in files:
+            segs, lang = eng.transcribe(f, None)
+            out.append((lang, " ".join((s.get("text") or "").strip() for s in segs)))
+        return out
 else:
     from faster_whisper import WhisperModel
     m = WhisperModel(str(paths.model_dir("faster-whisper-large-v3-turbo")), device="cuda", compute_type="float16")
