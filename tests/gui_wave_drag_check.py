@@ -1,4 +1,4 @@
-"""Ver 1.10 시험(실제 화면): 파형 빈 곳(파형·자막 띠) 끌기 탐색 — 영상·위치선 실시간 동기, 튐 없음, 놓은 자리 유지, 확대·스크롤 ·
+"""Ver 1.10 시험(실제 화면): 파형 빈 곳(파형·자막 띠) 잡아 끌기 — 위치선 고정·파형 이동, 영상 실시간 동기, 튐 없음, 놓은 자리 유지, 확대·스크롤 ·
 자막 상자 가운데 끌기 — 앞뒤 줄과 겹치지 않게 막기, 길이 유지, 끄는 동안 표 시각 실시간, 원문·번역·순서 유지, 되돌리기.
 실행: runtime\\python.exe tests\\gui_wave_drag_check.py <시험 영상>"""
 import faulthandler
@@ -58,37 +58,58 @@ S, st, tl, mp = (lambda: w.files[p]["segments"]), w.stack_for(p), w.wave.tl, w.p
 pairs = lambda: [(x["text"], x["tr"]) for x in S()]   # noqa: E731
 yb, yw = int(tl.height() * 0.8), int(tl.height() * 0.3)
 
-# ===== 1) 자막 띠 빈 곳 끌기 = 탐색(구간 선택 아님) =====
-for name, y, t0, span, a, b in (("자막 띠 빈 곳", yb, 0.0, 40.0, 15.0, 19.0), ("파형 부분", yw, 0.0, 40.0, 24.0, 28.0),
-                                ("확대·스크롤 상태(18~22초, 4초 폭) 자막 띠 빈 곳", yb, 18.0, 4.0, 18.4, 19.6)):
+# ===== 1) 파형 빈 곳(자막 띠 포함) 잡아 끌기: 위치선은 누른 자리에 고정, 파형이 움직이고 그 시각이 재생 위치 =====
+# (이름, y, 처음 t0, span, 누른 시각, 마우스를 옮길 시각(처음 화면 기준), 기대 시각, 기대 t0)
+for name, y, t0, span, a, b, want_t, want_t0 in (
+        ("자막 띠 빈 곳, 왼쪽으로 밀기", yb, 0.0, 40.0, 15.0, 11.0, 19.0, 4.0),
+        ("파형 부분, 왼쪽으로 밀기", yw, 0.0, 40.0, 28.0, 24.0, 32.0, 4.0),
+        ("확대·스크롤 상태(18~22초, 4초 폭) 자막 띠 빈 곳, 오른쪽으로 밀기", yb, 18.0, 4.0, 18.4, 19.6, 17.2, 16.8)):
     tl.t0, tl.span = t0, span
     tl.update()
     wait(150)
+    X = lambda t: int(round((t - t0) / span * tl.width()))   # noqa: E731
     calls = []
     orig = w.player.seek_to
     w.player.seek_to = lambda t, play=True, _o=orig: (calls.append(t), _o(t, play))[1]
-    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(a)), y))
+    xa = X(a)
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(xa, y))
+    p0 = tl.pos
     seen, n = [], 30
     for k in range(1, n + 1):
-        x = int(tl.x_of(a + (b - a) * k / n))
+        x = int(round(xa + (X(b) - xa) * k / n))
         QTest.mouseMove(tl, QPoint(x, y))
         w.on_pos_base(int(a * 1000))                    # 늦게 온 옛 위치 알림을 흉내(위치선을 되돌리면 안 됨)
         app.processEvents()
-        seen.append((tl.t_of(x), tl.pos))
+        seen.append((p0 - (x - xa) / tl.width() * span, tl.pos, tl.x_of(tl.pos)))
         time.sleep(0.005)
-    xr = int(tl.x_of(b))
-    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(xr, y))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(X(b), y))
     wait(900)
     w.player.seek_to = orig
-    want = tl.t_of(xr)
-    ok(f"[{name}] 끄는 동안 위치선이 마우스 시각과 정확히 같음", all(abs(t - pos) < 1e-6 for t, pos in seen), f"최대 차이 {max(abs(t - q) for t, q in seen):.4f}초")
-    ok(f"[{name}] 위치선이 뒤로 튀지 않음(옛 위치 알림 무시)", all(seen[i][1] >= seen[i - 1][1] - 1e-9 for i in range(1, len(seen))))
-    ok(f"[{name}] 놓은 자리에 영상 위치 유지(±60ms)", abs(mp.position() / 1000 - want) <= 0.06 and abs(tl.pos - want) < 0.05,
-       f"영상 {mp.position() / 1000:.3f} 마우스 {want:.3f}")
+    sign = 1 if want_t > a else -1
+    ok(f"[{name}] 끄는 동안 위치선 시각 = 누른 시각 - 끈 거리(정확)", all(abs(e - q) < 1e-6 for e, q, _x in seen), f"최대 차이 {max(abs(e - q) for e, q, _x in seen):.4f}초")
+    ok(f"[{name}] 끄는 동안 위치선은 누른 자리에 고정(±1px), 파형이 움직임", all(abs(px - xa) <= 1 for _e, _q, px in seen) and abs(tl.t0 - want_t0) < 0.05,
+       f"t0 {tl.t0:.3f}")
+    ok(f"[{name}] 한 방향으로만 움직이고 튀지 않음", all((seen[i][1] - seen[i - 1][1]) * sign >= -1e-9 for i in range(1, len(seen))))
+    ok(f"[{name}] 놓은 뒤 파형·영상 위치 유지(±60ms)", abs(tl.pos - want_t) < 0.05 and abs(mp.position() / 1000 - tl.pos) <= 0.06 and abs(tl.t0 - want_t0) < 0.05,
+       f"영상 {mp.position() / 1000:.3f} 위치선 {tl.pos:.3f}")
     ok(f"[{name}] 영상 이동 요청을 모아 보냄(마우스 {n}번 → 요청 {len(calls)}번, 마지막은 놓은 자리)",
-       len(calls) < n and calls and abs(calls[-1] - want) < 1e-6, str(len(calls)))
+       len(calls) < n and calls and abs(calls[-1] - (p0 - (X(b) - xa) / tl.width() * span)) < 1e-6, str(len(calls)))
     ok(f"[{name}] 구간 선택이 생기지 않음", tl.range == (-1.0, -1.0), str(tl.range))
     ok(f"[{name}] 자막 시각은 그대로", [(x["start"], x["end"]) for x in S()] == [(x["start"], x["end"]) for x in SEG])
+
+# 파형 처음에 닿으면 더 못 밀고 위치선이 움직임(0초 아래로 안 감)
+tl.t0, tl.span = 0.0, 40.0
+tl.update()
+wait(150)
+X = lambda t: int(round(t / 40.0 * tl.width()))   # noqa: E731
+QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(X(6.0), yw))
+QTest.mouseMove(tl, QPoint(X(9.0), yw))
+mid = (tl.pos, tl.t0)
+QTest.mouseMove(tl, QPoint(X(16.0), yw))
+QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(X(16.0), yw))
+wait(500)
+ok("파형 처음(0초)에 닿으면 파형은 멈추고 위치선이 움직임, 0초 아래로 안 감", abs(mid[0] - 3.0) < 0.05 and mid[1] == 0.0 and tl.pos == 0.0 and tl.t0 == 0.0,
+   f"중간 {mid}, 끝 {tl.pos}")
 
 # Shift+끌기는 여전히 구간 선택
 tl.t0, tl.span = 0.0, 40.0

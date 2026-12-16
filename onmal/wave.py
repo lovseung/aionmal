@@ -2,7 +2,7 @@
 
 파형: FFmpeg 로 8kHz 모노를 받아 10ms 마다 최소·최대 값 쌍을 만든다(BBC audiowaveform 과 같은 방식). 2시간 영상도 약 3MB,
 cache/wave 에 저장해 두 번째부터는 바로 뜬다. 확대·축소는 화면 폭에 맞춰 그 쌍들을 다시 묶어 그린다.
-조작: 파형 클릭 = 그 위치로 이동 · 파형 끌기 = 영상과 함께 좌우 탐색 · 자막 띠 빈 곳 끌기도 탐색 · Shift+끌기 = 구간 선택(반복 재생·오디오 편집) · 자막 상자 양 끝 끌기 = 길이 · 가운데 끌기 = 위치
+조작: 파형 클릭 = 그 위치로 이동 · 파형(자막 띠 빈 곳 포함) 끌기 = 파형을 잡아 좌우로 밀며 영상과 함께 탐색 · Shift+끌기 = 구간 선택(반복 재생·오디오 편집) · 자막 상자 양 끝 끌기 = 길이 · 가운데 끌기 = 위치
 · Ctrl+휠 = 확대/축소 · 휠 = 앞뒤 이동 · Space = 재생/멈춤. 원본 파일은 읽기만 한다.
 """
 from __future__ import annotations
@@ -275,18 +275,22 @@ class Timeline(QWidget):
         elif e.modifiers() & Qt.ShiftModifier:
             self.drag = ("range", -1, t, t, t)               # Shift+끌기 = 구간 선택
         else:
-            self.drag = ("scrub", -1, t, t, t)               # 자막 상자가 아닌 곳(파형·자막 띠 빈 곳) 클릭·끌기 = 영상과 함께 탐색
+            if self.dur > 0:
+                t = min(t, self.dur)
+            self.drag = ("scrub", -1, t, t, x)               # 자막 상자가 아닌 곳(파형·자막 띠 빈 곳): 클릭 = 그 위치로, 끌기 = 파형을 잡아 끌기
+            self.setCursor(Qt.ClosedHandCursor)
             self.scrubbing.emit(True)
-            self._scrub_to(x)
+            self._pan_to(x)
 
-    def _scrub_to(self, x: float):
-        """마우스 x 의 시각으로 위치선과 영상을 함께 옮긴다. 창 끝을 넘어 끌면 화면이 따라 넘어간다(확대·스크롤 상태 유지)."""
+    def _pan_to(self, x: float):
+        """파형을 잡아 끈다: 누른 자리의 위치선 아래로 파형이 지나가고, 그 시각이 재생 위치(끈 만큼 반대로).
+        파형 처음·끝에 닿아 더 못 밀면 그때부터 위치선이 움직인다. 위치선 시각 = 누른 시각 - 끈 거리(확대·스크롤과 무관하게 정확)."""
+        _k, _i, t_grab, _a, x0 = self.drag
         w = max(self.width(), 1)
-        if x < 0:
-            self.t0 = max(0.0, self.t0 + x / w * self.span)
-        elif x > w:
-            self.t0 = min(max(self.dur - self.span, 0.0), self.t0 + (x - w) / w * self.span)
-        t = min(self.t_of(min(max(x, 0.0), w)), self.dur) if self.dur > 0 else self.t_of(min(max(x, 0.0), w))
+        t = max(0.0, t_grab - (x - x0) / w * self.span)
+        if self.dur > 0:
+            t = min(t, self.dur)
+        self.t0 = min(max(t - x0 / w * self.span, 0.0), max(self.dur - self.span, 0.0))
         self.pos = t
         self.seekRequested.emit(t)
         self.update()
@@ -301,7 +305,7 @@ class Timeline(QWidget):
             return
         kind, i, t_grab, a, b = self.drag
         if kind == "scrub":
-            self._scrub_to(x)
+            self._pan_to(x)
             QToolTip.showText(e.globalPosition().toPoint(), hhmmss(self.pos), self)
             return
         if kind == "range":
@@ -339,7 +343,8 @@ class Timeline(QWidget):
             return
         kind, i, t_grab, a, b = self.drag
         if kind == "scrub":
-            self._scrub_to(e.position().x())                 # 놓은 자리로 한 번 더 맞춘 뒤 끝냄
+            self._pan_to(e.position().x())                   # 놓은 자리로 한 번 더 맞춘 뒤 끝냄
+            self.setCursor(Qt.PointingHandCursor)
             self.drag = None
             self.scrubbing.emit(False)
             self.update()
@@ -427,8 +432,8 @@ class WavePanel(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         self.tl = Timeline()
-        self.tl.setToolTip("<b>파형 · 자막 타임라인</b><br>파형 클릭: 그 위치로 이동 · 파형을 누른 채 좌우로 끌기: 영상과 함께 탐색<br>"
-                           "자막 띠의 빈 곳을 끌어도 탐색 · Shift+끌기: 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
+        self.tl.setToolTip("<b>파형 · 자막 타임라인</b><br>파형 클릭: 그 위치로 이동 · 파형을 누른 채 좌우로 끌기: 파형을 잡아 밀며 영상과 함께 탐색<br>"
+                           "(왼쪽으로 밀면 앞으로, 오른쪽으로 밀면 뒤로 · 자막 띠의 빈 곳도 같음) · Shift+끌기: 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
                            "자막 상자 끝 끌기: 시작·끝 조절 · 가운데 끌기: 길이 그대로 옮기기(앞뒤 줄과 겹치는 쪽으로는 안 감) · 빨간 상자: 앞뒤 줄과 겹침<br>"
                            "자막 상자 클릭: 그 줄 선택 · Delete: 고른 자막 삭제(Ctrl+Z 로 되돌리기)<br>"
                            "Ctrl+휠: 확대/축소 · 휠: 앞뒤로 · Space: 재생/멈춤 · Esc: 구간 선택 지우기")

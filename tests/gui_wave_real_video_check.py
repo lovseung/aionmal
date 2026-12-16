@@ -1,4 +1,4 @@
-"""Ver 1.11 시험(실제 Windows 화면 필요, offscreen 불가): 파일을 연 직후(정지 상태) 파형 빈 곳을 끌 때 영상 화면이 실제로 따라 바뀌는지.
+"""Ver 1.11~1.12 시험(실제 Windows 화면 필요, offscreen 불가): 파일을 연 직후(정지 상태) 파형 빈 곳을 잡아 끌 때 영상 화면이 실제로 따라 바뀌는지.
 실행: runtime\\python.exe tests\\gui_wave_real_video_check.py <시험 영상>"""
 from pathlib import Path
 import sys, time, shutil, tempfile
@@ -20,20 +20,20 @@ ok("파일을 연 직후는 정지 상태(시험 조건)", w.player.mp.playbackS
 tl, mp = w.wave.tl, w.player.mp
 frames = []
 w.player.view.video.videoSink().videoFrameChanged.connect(lambda f: frames.append((time.monotonic(), f.startTime() / 1e6)))
-for label, t0, span, a, b, step_ms in (("보통 속도", 0, 60, 5, 45, 16), ("빠르게", 0, 60, 45, 5, 4), ("확대 4초폭", 20, 4, 20.3, 23.7, 16)):
+for label, t0, span, a, b, step_ms in (("보통 속도", 0, 60, 45, 5, 16), ("빠르게·오른쪽으로", 100, 60, 110, 150, 4), ("확대 4초폭", 20, 4, 23.7, 20.3, 16)):
     tl.t0, tl.span = t0, span; tl.update(); wait(300)
     y = int(tl.height() * 0.8)
-    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(a)), y))
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.width() * (a - t0) / span), y))
     frames.clear(); n = 60; lag = []
     t_start = time.monotonic()
     for k in range(1, n + 1):
-        QTest.mouseMove(tl, QPoint(int(tl.x_of(a + (b - a) * k / n)), y))
+        QTest.mouseMove(tl, QPoint(int(tl.width() * ((a + (b - a) * k / n) - t0) / span), y))
         wait(step_ms)
         if frames: lag.append(abs(frames[-1][1] - tl.pos))
     dur = time.monotonic() - t_start
     nf = len(frames)
-    xr = int(tl.x_of(b)); QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(xr, y)); wait(1200)
-    back = sum(1 for i in range(1, nf) if (frames[i][1] - frames[i-1][1]) * (1 if b > a else -1) < -0.05)
+    xr = int(tl.width() * (b - t0) / span); QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(xr, y)); wait(1200)
+    back = sum(1 for i in range(1, nf) if (frames[i][1] - frames[i-1][1]) * (1 if b < a else -1) < -0.05)
     ok(f"[{label}] 끄는 동안 영상 화면이 계속 바뀜(초당 8장 이상)", nf / dur >= 8, f"{nf}장 / {dur:.2f}초")
     ok(f"[{label}] 화면이 반대로 튀지 않음", back == 0)
     ok(f"[{label}] 놓은 뒤 마지막 화면이 놓은 자리(±0.15초)", frames and abs(frames[-1][1] - tl.pos) <= 0.15 and abs(mp.position() / 1000 - tl.pos) <= 0.06)
