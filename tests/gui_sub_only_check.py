@@ -107,6 +107,17 @@ for name, (_data, cues, lang) in FILES.items():
     txt = (out / f"{stem}.ko.txt").read_text(encoding="utf-8")
     ok(f"[{name}] 번역 TXT 에 모든 번역", all(subtitle.tidy(s["tr"]) in txt for s in S))
 
+# 원문 언어를 직접 고르면 그 언어로 번역 요청(글자 추정보다 우선)
+p = str(tmp / "영어.vtt")
+w.flist.setCurrentRow(list(w.files).index(p))
+wait(300)
+w.cb_src.setCurrentIndex(w.cb_src.findData("fr"))
+job = w.build_job("mt", p)
+ok("자막 파일: 고른 원문 언어(fr)가 모든 줄에 들어감", job and all(x["lang"] == "fr" for x in job["segments"]) and job["src"] == "fr")
+ok("자막 파일: 자료 자체는 바꾸지 않음(번역 결과가 올 때만 반영)", all(x["lang"] == "en" for x in w.files[p]["segments"]))
+w.cb_src.setCurrentIndex(0)
+job = w.build_job("mt", p)
+ok("원문 언어 ‘자동’이면 글자 추정(en) 그대로", job and all(x["lang"] == "en" for x in job["segments"]))
 w.out_dir = old_out
 w.close()
 wait(300)

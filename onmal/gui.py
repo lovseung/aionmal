@@ -2195,7 +2195,10 @@ class Main(QMainWindow):
         self.settings.setValue("job/mark", "true" if self.ck_mark.isChecked() else "false")
         self.settings.setValue("job/dialog", "true" if self.ck_dialog.isChecked() else "false")
         d = self.files[path]
-        return {"mode": mode, "input": path, "segments": d["segments"] if mode == "mt" else [],
+        segs = d["segments"] if mode == "mt" else []
+        if mode == "mt" and is_sub(path) and self.cb_src.currentData():
+            segs = [{**x, "lang": self.cb_src.currentData()} for x in segs]   # 자막 파일: 고른 원문 언어가 글자 추정보다 우선
+        return {"mode": mode, "input": path, "segments": segs,
                 "src": self.cb_src.currentData() or (d["lang"] if mode == "mt" else None), "tgt": tgt or None,
                 "asr": models.CATALOG[asr_key]["engine"] if asr_key else "qwen", "asr_key": asr_key, "mt_key": mt_key,
                 "aligner": self.ck_align.isChecked() and self.ck_align.isEnabled(), "device": self.cb_dev.currentData(),
