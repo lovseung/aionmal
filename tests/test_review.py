@@ -91,7 +91,7 @@ def test_style_prompt_and_user_priority():
     assert review.review_prompt(SEGS, [5], "", "ko", "keep") == base                  # 기본은 1.16 지시문 그대로
     assert "STYLE" not in base and "USER INSTRUCTIONS" not in base and review.STRENGTH in base
     head = base[:base.index(review.STRENGTH)]
-    for k in ("boost", "natural", "free", "literal"):
+    for k in ("boost", "natural", "free", "boost_free", "keep_free", "literal"):
         p = review.review_prompt(SEGS, [5], "", "ko", k)
         assert p.startswith(head) and review.STYLES[k][1] in p                          # 기존 지시 + 스타일 지시
         assert p.index(review.STYLES[k][1]) < p.index("Output ONLY")                     # 출력 형식보다 앞
@@ -99,6 +99,14 @@ def test_style_prompt_and_user_priority():
     assert "USER INSTRUCTIONS" in p and "- 남자 대사는 거칠게" in p and "- Style: 반말" in p and "- 응은 번역하지 말 것" in p
     assert "남자 대사는 거칠게" not in review.review_prompt(SEGS, [5], "", "ko", "keep", "남자 대사는 거칠게")   # 사용자 지정은 그 스타일일 때만
     assert "- 반말만" in review.review_prompt(SEGS, [5], "", "ko", "keep", "", "반말만")              # 번역 지시문은 어느 스타일이든
+
+
+def test_boost_free_combines_both():
+    p = review.review_prompt(SEGS, [5], "", "ko", "boost_free")
+    assert review.STYLES["boost"][1] in p and review.STYLES["free"][1] in p and "Do both" in p
+    assert list(review.STYLES) == ["keep", "boost", "natural", "free", "boost_free", "keep_free", "literal", "custom"]
+    p = review.review_prompt(SEGS, [5], "", "ko", "keep_free")
+    assert review.STYLES["free"][1] in p and "never stronger, never weaker" in p and review.STYLES["boost"][1] not in p
 
 
 def test_heat_softening_and_added():
@@ -143,6 +151,18 @@ def test_run_redo_soft():
     got = []
     review.run(fake, segs, [0, 1], "", "ko", emit=got.extend)
     assert got[0]["kind"] == "soft" and got[0]["new"] == "그거 핥아"           # 다시 물어도 순하면 경고만 남김
+
+
+def test_tidy_notes_and_context_form():
+    raw = ("**호칭**:\n    *   안나 $\\rightarrow$ 아버지: \"아빠\"\n    *   아들 $\\rightarrow$ 아버지: \"아빠\" (Daddy)\n"
+           "```\n## 말투\n- 피터 -> 안나: 반말")
+    t = review.tidy_notes(raw)
+    assert t == '호칭:\n- 안나 → 아버지: "아빠"\n- 아들 → 아버지: "아빠"\n말투\n- 피터 → 안나: 반말', t
+    assert review.tidy_notes("- 안나(아내) → 피터: 존댓말") == "- 안나(아내) → 피터: 존댓말"       # 한글 괄호는 그대로
+    assert review.tidy_notes('부르는 말:\n- 아빠가 안나를 부를 때: "그녀"\n- 안나가 아빠를 부를 때: "아빠"\n- 피터가 안나를 부를 때: 아내') == \
+        '부르는 말:\n- 안나가 아빠를 부를 때: "아빠"'
+    p = review.context_prompt(SEGS, "ko")
+    assert "부르는 말:" in p and "그녀" in p and "no LaTeX" in p and "반말 or 존댓말" in p
 
 
 def test_run_cancel():

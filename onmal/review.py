@@ -31,10 +31,18 @@ STYLES = {
     "free": ("의역 추가", "STYLE - free adaptation: do not stick to literal wording. Freely restructure lines so they convey the meaning, "
              "intent and situation naturally as subtitle dialogue (you may reorder or reword whole sentences). Keep every piece of "
              "information and the same intensity; do not add new information."),
+    # 사용자 요청(2026-12-17): '더 강하게'와 '의역 추가'를 합친 스타일. 두 지시를 그대로 이어 붙인다(따로 쓰는 두 스타일은 그대로).
+    "boost_free": ("더 강하게 + 의역 추가", ""),
+    "keep_free": ("원문 수위 유지 + 의역 추가", ""),
     "literal": ("원문 충실 번역", "STYLE - faithful: keep the source's meaning, expressions, speech level and intensity as close as "
                 "possible. Change only lines that are wrong or clearly awkward, and change as few words as possible."),
     "custom": ("사용자 지정", ""),
 }
+STYLES["boost_free"] = (STYLES["boost_free"][0], STYLES["free"][1] + " " + STYLES["boost"][1]
+                        + " Do both: restructure freely AND make the wording stronger.")
+# 사용자 요청(2026-12-17): 의역 + 수위는 원문 그대로(더 세게도 약하게도 하지 않음)
+STYLES["keep_free"] = (STYLES["keep_free"][0], STYLES["free"][1] + " Keep exactly the same intensity as the source: every swear word, "
+                       "insult and explicit word stays at the same strength - never stronger, never weaker - and add no new profanity.")
 
 # 모든 스타일 공통(Ver 1.17): 원문보다 약해진 번역도 '실제 문제'. 실측에서 이 줄이 없으면 순화된 번역(おまんこ→'거기')을 그대로 뒀다.
 STRENGTH = ("Also a real problem: a tr line that is weaker than its source - a swear word, insult, sexual word or explicit expression "
@@ -51,10 +59,30 @@ def one_line(s: str) -> str:
 
 def context_prompt(segs: list[dict], tgt: str, limit: int = 300) -> str:
     dump = "\n".join(f"{i + 1}. {one_line(s.get('text'))}" for i, s in enumerate(segs[:limit]) if (s.get("text") or "").strip())
-    return (f"Below is a subtitle dialogue (source language). In Korean, in at most 8 short bullet lines, describe: the situation, "
-            f"each speaker (as far as you can tell) and their relationship, and which speech level each speaker should use in {LANG_NAMES.get(tgt, tgt)} "
-            "(for Korean: 반말 or 존댓말) and how they address each other. Write '불분명' when it is not clear. "
-            "Do not invent names that are not in the text.\n\n" + dump)
+    lvl = "반말 or 존댓말" if tgt == "ko" else f"the speech level in {LANG_NAMES.get(tgt, tgt)}"
+    # Ver 1.18: 자유 형식이면 마크다운·LaTeX(\rightarrow)·영어가 섞이고 '그녀'처럼 부르는 말이 아닌 것도 호칭에 넣었다(사용자 지적) → 고정 양식
+    return ("Below is a subtitle dialogue (source language). Summarize it for a subtitle editor in plain Korean, using EXACTLY this "
+            "plain-text form (no markdown, no bold, no LaTeX, no English words, no arrows other than →):\n"
+            "상황: <one short sentence>\n"
+            "인물:\n- <name or 남자1/여자1>: <성별>, <relationship to the others>\n"
+            "말투:\n- <A> → <B>: <" + lvl + ">\n"
+            "부르는 말:\n- <A>가 <B>를 부를 때: \"<the exact Korean word A says to B, e.g. 여보, 아빠, 안나>\"\n"
+            "Rules: list only what the dialogue shows. '부르는 말' is only the word a speaker actually says when calling or "
+            "addressing the other person in direct speech (never a third-person word like 그녀, 그, 아내). One line per pair. "
+            "List each person only once. Leave out a 부르는 말 line unless that exact word is spoken to that person in the dialogue. "
+            "Write 불분명 when it is not clear. Do not invent names that are not in the text. At most 14 lines in total.\n\n" + dump)
+
+
+def tidy_notes(text: str) -> str:
+    """모델 문맥 정리에서 남은 마크다운·LaTeX·영어 괄호를 걷어 낸다(내용은 그대로)."""
+    t = re.sub(r"\$?\\(?:rightarrow|to|Rightarrow|longrightarrow)\$?|->|=>", "→", text or "")
+    t = re.sub(r"\*\*|__|`|^#+\s*", "", t, flags=re.M)
+    t = re.sub(r"^\s*[*•·-]\s+", "- ", t, flags=re.M)
+    t = re.sub(r"\s*\((?=[^)]*[A-Za-z])[^)가-힣]*\)", "", t)          # (Daddy) 같은 영어만 든 괄호
+    t = re.sub(r"^```\w*\s*$", "", t, flags=re.M)
+    # 부르는 말에 3인칭(그녀·그·아내…)을 넣는 일이 지시를 줘도 남아(실측) 그 줄은 뺀다
+    t = re.sub(r"^.*부를 때\s*:\s*[\"“'‘]?\s*(?:그녀|그|그들|그 여자|그 남자|그놈|그년|아내|남편|부인)\s*[\"”'’]?\s*$", "", t, flags=re.M)
+    return "\n".join(ln.rstrip() for ln in t.splitlines() if ln.strip()).strip()
 
 
 def batches(segs: list[dict], rows: list[int]) -> list[list[int]]:

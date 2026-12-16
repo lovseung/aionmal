@@ -7,7 +7,7 @@ import difflib
 import html
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QSplitter, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import models, review
@@ -61,7 +61,7 @@ class Job(QThread):
                     pass
                 elif self.task == "notes":
                     out, _r = srv.chat_ex(review.context_prompt(self.segs, self.tgt), 700)
-                    self.notesDone.emit(out.strip())
+                    self.notesDone.emit(review.tidy_notes(out))
                 else:
                     probs = review.run(srv, self.segs, self.rows, self.notes, self.tgt, emit=self.found.emit,
                                        progress=self.prog.emit, cancelled=lambda: self.stop, **self.style)
@@ -103,7 +103,7 @@ class ReviewDialog(QDialog):
         self.cb_style.setCurrentIndex(max(self.cb_style.findData(self.d.get("review_style", "keep")), 0))
         self.cb_style.setToolTip("<b>교정 스타일</b> — 고른 스타일의 지시가 실제로 모델에 들어갑니다.<br>"
                                  "원문 수위 유지: 실제 문제만 고치고 수위 그대로(기본)<br>더 강하게: 원문보다 약하게 들리는 줄을 더 직설적으로<br>"
-                                 "순화 없이 자연스럽게: 욕설·노골적 표현을 그대로 둔 채 입말로<br>의역 추가: 직역에 얽매이지 않고 재구성<br>"
+                                 "순화 없이 자연스럽게: 욕설·노골적 표현을 그대로 둔 채 입말로<br>의역 추가: 직역에 얽매이지 않고 재구성<br>더 강하게 + 의역 추가: 두 가지를 함께(자유롭게 재구성하면서 더 직설적으로)<br>원문 수위 유지 + 의역 추가: 자유롭게 재구성하되 수위는 원문 그대로<br>"
                                  "원문 충실 번역: 어색한 부분만 최소로<br>사용자 지정: 오른쪽 칸에 쓴 방향대로<br><br>"
                                  "어떤 스타일이든 ‘번역 지시문’ 창의 사용자 지시·문체가 가장 먼저 적용됩니다.")
         top.addWidget(self.cb_style)
@@ -121,9 +121,19 @@ class ReviewDialog(QDialog):
         self.notes = QPlainTextEdit(self.d.get("review_notes", ""))
         self.notes.setPlaceholderText("예) 남자: 아줌마에게 반말, ‘아줌마’라고 부름 / 여자: 존댓말, ‘유세이 군’이라고 부름\n"
                                       "비워 두면 말투는 바꾸지 않습니다(같은 인물 안에서 어긋난 것만).")
-        self.notes.setMaximumHeight(130)
-        self.notes.setToolTip("교정 기준이 되는 문맥 메모. 파일마다 따로 기억합니다.")
-        v.addWidget(self.notes)
+        self.notes.setMinimumHeight(40)
+        self.notes.setToolTip("교정 기준이 되는 문맥 메모. 파일마다 따로 기억합니다. 아래 경계선을 끌어 높이를 바꿀 수 있습니다.")
+        # 문맥 정리 칸 | (단추 줄 + 제안 표) 를 위아래로 나눠 경계선으로 높이 조절(위치는 기억)
+        self.split = QSplitter(Qt.Vertical)
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(8)
+        self.split.addWidget(self.notes)
+        lower = QWidget()
+        v_low = QVBoxLayout(lower)
+        v_low.setContentsMargins(0, 0, 0, 0)
+        self.split.addWidget(lower)
+        self.split.setStretchFactor(1, 1)
+        v.addWidget(self.split, 1)
 
         row = QHBoxLayout()
         self.b_notes = QPushButton("AI로 문맥 정리 만들기")
@@ -140,7 +150,7 @@ class ReviewDialog(QDialog):
         for w in (self.b_notes, self.b_run, self.b_stop):
             row.addWidget(w)
         row.addWidget(self.lbl, 1)
-        v.addLayout(row)
+        v_low.addLayout(row)
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["적용", "번호", "원문", "기존 번역", "교정안", "분류 · 이유"])
@@ -155,7 +165,15 @@ class ReviewDialog(QDialog):
         self.table.setToolTip("체크한 제안만 적용됩니다. 기존 번역의 빨간 취소선 = 지울 부분, 교정안의 초록 = 새로 넣은 부분.<br>"
                               "‘말투 변경’(화자를 글만 보고 추정해 틀릴 수 있음)·‘길이 크게 바뀜’·‘원문에 없는 내용 삭제’·‘수위 낮아짐’·‘원문에 없는 강한 표현’은 확인하도록 체크를 꺼 둡니다.")
         self.table.cellDoubleClicked.connect(lambda r, _c: self.win.select_row(self.items[r]["row"]) if r < len(self.items) else None)
-        v.addWidget(self.table, 1)
+        v_low.addWidget(self.table, 1)
+        st = win.settings.value("review/split")
+        if st:
+            self.split.restoreState(st)
+        else:
+            self.split.setSizes([170, 600])
+        g = win.settings.value("review/geometry")
+        if g:
+            self.restoreGeometry(g)
 
         bot = QHBoxLayout()
         for text, fn, tip in (("모두 체크", lambda: self.check_all(True), "모든 제안을 체크"),
@@ -254,6 +272,8 @@ class ReviewDialog(QDialog):
             self.lbl.setText("멈추는 중…")
             self.job.wait(120000)                    # 지금 묶음이 끝나고 모델을 내릴 때까지
         self.save_style()
+        self.win.settings.setValue("review/split", self.split.saveState())
+        self.win.settings.setValue("review/geometry", self.saveGeometry())
         if self.d.get("review_notes", "") != self.notes.toPlainText():
             self.d["review_notes"] = self.notes.toPlainText()
             self.win.mark_dirty(self.path)               # 메모만 고쳐도 작업 기록에 저장
