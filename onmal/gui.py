@@ -911,11 +911,14 @@ class Main(QMainWindow):
         self.wave = WavePanel()
         tl = self.wave.tl
         tl.seekRequested.connect(self.wave_seek)
-        self.scrub_on, self.seek_want = False, 0.0
-        self.seek_timer = QTimer(self)                     # 끄는 동안 영상 이동 요청을 30ms 마다 최신 위치 하나로 모음(요청이 밀려 튀지 않게)
+        self.scrub_on, self.seek_want, self.seek_sent = False, 0.0, None
+        # 끄는 동안: 앞 위치의 화면이 그려진 뒤에 가장 최근 위치 하나만 보냄(새 요청이 그리던 화면을 계속 취소해 멈춰 보이지 않게).
+        # 화면이 안 오면(같은 프레임 등) 250ms 뒤 다시 보냄
+        self.seek_timer = QTimer(self)
         self.seek_timer.setSingleShot(True)
-        self.seek_timer.setInterval(30)
-        self.seek_timer.timeout.connect(lambda: self.player.seek_to(self.seek_want, play=False))
+        self.seek_timer.setInterval(250)
+        self.seek_timer.timeout.connect(self.seek_next)
+        self.player.view.video.videoSink().videoFrameChanged.connect(lambda _f: self.scrub_on and self.seek_next())
         tl.rowClicked.connect(self.select_row)
         tl.rowDoubleClicked.connect(lambda r: self.player.seek_to(self.segs()[r]["start"]))
         tl.timingChanged.connect(self.on_timeline_timing)
@@ -1484,13 +1487,22 @@ class Main(QMainWindow):
         self.seek_want = t
         if not self.scrub_on:
             self.player.seek_to(t, play=False)             # 클릭 한 번 등은 바로
-        elif not self.seek_timer.isActive():
-            self.seek_timer.start()
+        elif not self.seek_timer.isActive():               # 보낸 요청의 화면을 기다리는 중이 아니면 바로
+            self.seek_next()
+
+    def seek_next(self):
+        if self.seek_want == self.seek_sent:
+            self.seek_timer.stop()
+            return
+        self.seek_sent = self.seek_want
+        self.player.seek_to(self.seek_want, play=False)
+        self.seek_timer.start()
 
     def on_scrub(self, on: bool):
         """파형을 끄는 동안은 재생을 잠시 멈춰 영상·위치선이 마우스와 같이 움직이게 하고, 놓으면 재생 중이었을 때만 이어 재생."""
         mp = self.player.mp
         self.scrub_on = on
+        self.seek_sent = None
         if not on:
             self.seek_timer.stop()
             self.player.seek_to(self.seek_want, play=False)  # 놓은 자리로 정확히 한 번 더
