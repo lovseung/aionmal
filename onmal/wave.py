@@ -95,6 +95,7 @@ class Timeline(QWidget):
     toggleRequested = Signal()
     timingPreview = Signal(int, float, float)          # 끄는 동안 (줄, 시작, 끝) — 표 시각 칸 실시간 표시용
     scrubbing = Signal(bool)                           # 파형을 끌어 탐색 시작(True)·끝(False)
+    deleteRequested = Signal(int)                      # 고른 자막 상자에서 Delete — 표의 줄 삭제와 같은 경로(되돌리기 포함)
 
     def __init__(self):
         super().__init__()
@@ -377,6 +378,8 @@ class Timeline(QWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Space:
             self.toggleRequested.emit()
+        elif e.key() == Qt.Key_Delete and not e.modifiers() and 0 <= self.sel_row < len(self.segs) and self.drag is None:
+            self.deleteRequested.emit(self.sel_row)
         elif e.key() == Qt.Key_Escape:
             self.range = (-1.0, -1.0)
             self.rangeChanged.emit(-1.0, -1.0)
@@ -423,6 +426,7 @@ class WavePanel(QWidget):
         self.tl.setToolTip("<b>파형 · 자막 타임라인</b><br>파형 클릭: 그 위치로 이동 · 파형을 누른 채 좌우로 끌기: 영상과 함께 탐색<br>"
                            "Shift+끌기(또는 아래 자막 띠의 빈 곳 끌기): 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
                            "자막 상자 끝 끌기: 시작·끝 조절 · 가운데 끌기: 위치 옮기기 · 빨간 상자: 앞뒤 줄과 겹침<br>"
+                           "자막 상자 클릭: 그 줄 선택 · Delete: 고른 자막 삭제(Ctrl+Z 로 되돌리기)<br>"
                            "Ctrl+휠: 확대/축소 · 휠: 앞뒤로 · Space: 재생/멈춤 · Esc: 구간 선택 지우기")
         v.addWidget(self.tl, 1)
         self.bar = QScrollBar(Qt.Horizontal)

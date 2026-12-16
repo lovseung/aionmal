@@ -133,7 +133,7 @@ class EditPanel(QFrame):
         self.inf_txt, self.inf_tr = QLabel(""), QLabel("")
         for col, (name, ed, inf) in enumerate((("원문", self.ed_txt, self.inf_txt), ("번역", self.ed_tr, self.inf_tr))):
             ed.setPlaceholderText(name)
-            ed.setFixedHeight(58)
+            ed.setMinimumHeight(58)                        # 위 경계선을 끌어 키울 수 있게(접으면 fold 가 높이를 묶음)
             ed.setTabChangesFocus(True)
             ed.setStyleSheet("font-family: 'Malgun Gothic'; font-size: 13px;")
             ed.setToolTip(f"<b>{name}</b> — Enter 줄바꿈 · Ctrl+Enter 확정 · Esc 고치기 전으로<br>"
@@ -154,6 +154,9 @@ class EditPanel(QFrame):
 
     def fold(self, on: bool):
         self.box.setVisible(not on)
+        if self.layout():
+            self.layout().activate()
+        self.setMaximumHeight(self.minimumSizeHint().height() if on else 16777215)   # 접으면 경계선 안에서도 빈자리를 남기지 않음
         self.b_fold.setText("펼치기" if on else "접기")
         self.settings.setValue("editpanel/folded", "true" if on else "false")
 
