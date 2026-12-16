@@ -120,7 +120,72 @@ QTest.mouseMove(tl, QPoint(int(tl.x_of(18.0)), yb))
 QTest.mouseRelease(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(int(tl.x_of(18.0)), yb))
 wait(200)
 ok("Shift+끌기는 그대로 구간 선택", abs(tl.range[0] - 15.0) < 0.1 and abs(tl.range[1] - 18.0) < 0.1, str(tl.range))
-tl.range = (-1.0, -1.0)
+
+
+# ===== 1-2) 구간 선택 해제(Ver 1.13): 빈 곳 클릭 = 해제, 끌기·자막 상자 클릭 = 유지 =====
+def mark(a=15.0, b=18.0, y=None):
+    y = yb if y is None else y
+    QTest.mousePress(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(int(tl.x_of(a)), y))
+    QTest.mouseMove(tl, QPoint(int(tl.x_of(b)), y))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(int(tl.x_of(b)), y))
+    wait(150)
+    return tl.range[0] >= 0 and w.range[0] >= 0
+
+
+def cleared():
+    return tl.range == (-1.0, -1.0) and w.range == (-1.0, -1.0)
+
+
+for name, y, t_click in (("자막 띠 빈 곳", yb, 25.0), ("파형 부분", yw, 5.0), ("구간 안쪽 빈 곳", yb, 16.5)):
+    tl.t0, tl.span = 0.0, 40.0
+    tl.update()
+    m = mark()
+    QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(t_click)), y))
+    wait(300)
+    ok(f"구간 표시 → {name} 클릭 → 해제(위치도 그 자리로)", m and cleared() and abs(tl.pos - t_click) < 0.1, f"{tl.range} 위치 {tl.pos:.2f}")
+tl.t0, tl.span = 18.0, 4.0                                        # 확대·스크롤 상태
+tl.update()
+m = mark(18.5, 19.5)
+QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(19.8)), yb))   # 20초부터는 자막 상자
+wait(300)
+ok("확대·스크롤 상태에서도 빈 곳 클릭으로 해제", m and cleared(), str(tl.range))
+tl.t0, tl.span = 0.0, 40.0
+tl.update()
+m = mark()
+r0 = tl.range
+QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(25.0)), yw))
+QTest.mouseMove(tl, QPoint(int(tl.x_of(25.0)) - 60, yw))
+QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(25.0)) - 60, yw))
+wait(300)
+ok("끌어서 파형을 밀 때는 구간 유지", m and tl.range == r0 and w.range == r0, str(tl.range))
+tl.t0 = 0.0
+tl.update()
+QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(21.5)), yb))
+wait(300)
+ok("자막 상자 클릭은 그 줄만 선택하고 구간 유지", tl.range == r0 and w.sel_rows() == [2], f"{tl.range} {w.sel_rows()}")
+tl.setFocus()
+cancel_calls = []
+orig_cancel = w.cancel
+w.cancel = lambda: cancel_calls.append(1)
+QTest.keyClick(tl, Qt.Key_Escape)
+wait(150)
+ok("파형에서 Esc → 구간만 해제(창의 ‘작업 취소’ 단축키보다 먼저)", cleared())
+w.cancel = orig_cancel
+m = mark()
+QTest.mouseClick(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(int(tl.x_of(16.0)), yb))
+wait(300)
+ok("구간 안쪽을 Shift+클릭해도 해제", m and cleared())
+m = mark()
+QTest.mouseClick(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(int(tl.x_of(25.0)), yb))
+wait(300)
+ok("Shift+클릭으로 해제(전과 같음)", m and cleared())
+m = mark()
+m2 = mark(5.0, 8.0)
+ok("구간을 다시 그리면 새 구간으로 바뀜", m and m2 and abs(tl.range[0] - 5.0) < 0.1 and abs(tl.range[1] - 8.0) < 0.1, str(tl.range))
+QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(25.0)), yb))
+wait(300)
+ok("다시 그린 구간도 빈 곳 클릭으로 해제", cleared())
+ok("해제와 구간 선택은 자막 시각을 바꾸지 않음", [(x["start"], x["end"]) for x in S()] == [(x["start"], x["end"]) for x in SEG])
 
 
 # ===== 2) 자막 상자 이동: 겹침 막기 =====

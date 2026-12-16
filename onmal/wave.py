@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QMenu, QScrollBar, QToolTip, QVBoxLayout, QWidget
 
@@ -345,6 +345,9 @@ class Timeline(QWidget):
         if kind == "scrub":
             self._pan_to(e.position().x())                   # 놓은 자리로 한 번 더 맞춘 뒤 끝냄
             self.setCursor(Qt.PointingHandCursor)
+            if abs(e.position().x() - self.drag[4]) <= 3 and self.range[0] >= 0:
+                self.range = (-1.0, -1.0)                    # 빈 곳 클릭(끌지 않음) = 구간 선택 해제(끌어서 파형을 밀 때는 유지)
+                self.rangeChanged.emit(-1.0, -1.0)
             self.drag = None
             self.scrubbing.emit(False)
             self.update()
@@ -354,7 +357,8 @@ class Timeline(QWidget):
             self._box_live = False
             self.scrubbing.emit(False)
         if kind == "range":
-            if self.range[0] >= 0 and self.range[1] - self.range[0] > 0.05 and abs(self.x_of(self.range[1]) - self.x_of(self.range[0])) > 3:
+            moved = abs(e.position().x() - self.x_of(t_grab)) > 3   # 끌지 않은 Shift+클릭이 앞서 그린 구간을 다시 확정하지 않게
+            if moved and self.range[0] >= 0 and self.range[1] - self.range[0] > 0.05 and abs(self.x_of(self.range[1]) - self.x_of(self.range[0])) > 3:
                 self.rangeChanged.emit(*self.range)
             else:
                 self.range = (-1.0, -1.0)
@@ -383,6 +387,13 @@ class Timeline(QWidget):
         self.follow = False
         QTimer.singleShot(4000, lambda: setattr(self, "follow", True))   # 손으로 옮긴 뒤 4초는 재생 위치를 따라가지 않음
         self.update()
+
+    def event(self, e):
+        # 구간이 있을 때 Esc 는 창의 ‘작업 취소’ 단축키보다 먼저 받아 구간만 지운다
+        if e.type() == QEvent.ShortcutOverride and e.key() == Qt.Key_Escape and self.range[0] >= 0:
+            e.accept()
+            return True
+        return super().event(e)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Space:
@@ -436,7 +447,7 @@ class WavePanel(QWidget):
                            "(왼쪽으로 밀면 앞으로, 오른쪽으로 밀면 뒤로 · 자막 띠의 빈 곳도 같음) · Shift+끌기: 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
                            "자막 상자 끝 끌기: 시작·끝 조절 · 가운데 끌기: 길이 그대로 옮기기(앞뒤 줄과 겹치는 쪽으로는 안 감) · 빨간 상자: 앞뒤 줄과 겹침<br>"
                            "자막 상자 클릭: 그 줄 선택 · Delete: 고른 자막 삭제(Ctrl+Z 로 되돌리기)<br>"
-                           "Ctrl+휠: 확대/축소 · 휠: 앞뒤로 · Space: 재생/멈춤 · Esc: 구간 선택 지우기")
+                           "Ctrl+휠: 확대/축소 · 휠: 앞뒤로 · Space: 재생/멈춤 · 빈 곳 클릭 또는 Esc: 구간 선택 지우기")
         v.addWidget(self.tl, 1)
         self.bar = QScrollBar(Qt.Horizontal)
         self.bar.valueChanged.connect(self._scrolled)
