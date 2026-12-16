@@ -63,20 +63,7 @@ def clean_llm(out: str) -> str:
 
 
 DEFAULT_OPTS = {"intensity": "boost", "polish": True, "no_period": True, "style": "", "instructions": "",
-                "background": "", "glossary": [], "use_glossary": True, "skip_interj": True}
-
-# 감탄사·맞장구·신음만으로 된 줄(Hmm. / Oh. / あっ、あんっ / 음… / 嗯). 모델은 "번역하지 말라"는 지시를 꾸준히 못 지켜(12B 실측 12줄 중 1줄) 코드로 거른다.
-# 'yeah'·'はい'·'いい' 처럼 뜻이 있는 말은 넣지 않는다. 'うん'·'응'(맞장구)은 사용자 지시(“응… 번역하지 말 것”)대로 넣는다.
-_EN_INTERJ = r"(?:h+m+|u+m+|u+h+|o+h+|o+o+h+|a+h+|a+w+|w+o+w+|m+h*m*|h+u+h+|e+r+m*|e+h+|u+g+h+|h+a+(?:h+a+)*|o+p+s+|w+h+o+a+|y+a+y+)"
-INTERJ = re.compile(r"^(?:[\s,.!?~…\-—、。，！？・♡♥ー〜～]|" + _EN_INTERJ + r"\b"
-                    r"|[あぁうぅえぇおぉんンっッはハふフへヘほホアァウゥエェオォ]"
-                    r"|[아앗앙어엇오옷우으읏음응흠흐하학헉허헙흑흣와왓ㅎㅇ]"
-                    r"|[嗯啊哦噢哇呃唔哈呀])+$", re.I)
-
-
-def is_interj(text: str) -> bool:
-    """줄 전체가 감탄사·신음뿐이면 True(문장 부호만 있는 줄 포함, 빈 줄은 False)."""
-    return bool(text.strip()) and bool(INTERJ.match(text.strip()))
+                "background": "", "glossary": [], "use_glossary": True}
 
 # 거부·사과 문구(번역 대신 나오면 표시만 하고 내용은 그대로 둔다)
 REFUSAL = re.compile(r"(I can(no|')t|I'm sorry|I am sorry|As an AI|죄송|번역할 수 없|抱歉|我不能|申し訳|できません)", re.I)
@@ -113,11 +100,6 @@ def build_prompt(text: str, target: str, context: list[str], opts: dict | None =
     if o["style"].strip():
         tasks.append("Style: " + o["style"].strip())
     user = [ln.strip() for ln in o["instructions"].splitlines() if ln.strip()]
-    if o["skip_interj"]:
-        # 사용자 기준(2026-12-16): 단독 감탄사 줄은 코드가 원문 그대로 두고, 문장 속 감탄사는 문장과 함께 번역
-        user.append("Lines made only of moans or interjections are handled separately and never reach you. An interjection or moan inside "
-                    "a meaningful sentence is part of that sentence: translate it together with the sentence, do not drop it "
-                    "(e.g. あっ、そこ気持ちいい → 아, 거기 기분 좋아).")
     if user:
         # 기본 지시(생략 금지 등)와 부딪히면 사용자 지시가 이기게 한다. 없으면 모델이 앞의 기본 지시를 따랐다(2026-12-16 사용자 신고: 감탄사 빼기 무시)
         tasks.append("USER INSTRUCTIONS - these override every other rule here (including 'translate completely') when they conflict:\n"
@@ -332,10 +314,6 @@ def translate_segments(server: LlamaServer, segs: list[dict], target: str, conte
         lang = segs[g[0]].get("lang") or ""
         src = ("" if lang in NOSPACE else " ").join(lines)
         ctx = [x["text"] for x in segs[max(0, g[0] - context_lines):g[0]] if x.get("text")]
-        if o["skip_interj"] and is_interj(src):
-            for i in g:                                    # 단독 감탄사·신음 줄: 모델에 보내지 않고 원문 그대로 둔다(사용자 기준)
-                segs[i]["tr"], segs[i]["tr_flag"] = segs[i].get("text") or "", ""
-            return
         out, reason = server.chat_ex(build_prompt(src, target, ctx, {**o, "src": lang}), max_tokens_for(src)) if src else ("", "stop")
         flag = check(src, out, o["glossary"] if o["use_glossary"] else None, target, lang, bool(o["instructions"].strip())) if src else ""
         if not flag and reason == "length":
