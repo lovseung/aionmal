@@ -92,16 +92,55 @@ def save(segs: list[dict], path: Path, which: str = "text", mark: bool = False, 
 
 
 def parse_srt(text: str) -> list[dict]:
-    """왕복 시험·불러오기용 간단 파서."""
+    """SRT·VTT 읽기: 블록마다 '-->' 가 있는 줄을 시각으로, 그 아래 줄들을 글로 본다(번호 줄·WEBVTT 머리·NOTE·STYLE 은 건너뜀).
+    시각은 시:분:초 또는 분:초, 소수점은 , 또는 . — VTT 의 시각 뒤 설정(align:start 등)은 무시. 글의 줄바꿈은 그대로."""
     segs = []
-    for block in text.replace("\r\n", "\n").lstrip("﻿").strip().split("\n\n"):
+    for block in text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff").strip().split("\n\n"):
         lines = block.split("\n")
-        if len(lines) < 3 or "-->" not in lines[1]:
+        k = next((j for j, ln in enumerate(lines[:3]) if "-->" in ln), -1)
+        if k < 0:
             continue
-        a, b = (x.strip() for x in lines[1].split("-->"))
+        a, b = lines[k].split("-->", 1)
 
         def sec(t: str) -> float:
-            h, m, rest = t.replace(",", ".").split(":")
-            return int(h) * 3600 + int(m) * 60 + float(rest)
-        segs.append({"start": sec(a), "end": sec(b), "text": "\n".join(lines[2:])})
+            parts = t.strip().split()[0].replace(",", ".").split(":")
+            parts = ["0"] * (3 - len(parts)) + parts
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+        try:
+            st, en = sec(a), sec(b)
+        except (ValueError, IndexError):
+            continue
+        text_lines = [ln for ln in lines[k + 1:] if ln.strip()]
+        if text_lines:
+            segs.append({"start": st, "end": en, "text": "\n".join(text_lines)})
     return segs
+
+
+def _odd(text: str) -> int:
+    """잘못된 인코딩으로 읽었을 때 흔한 글자 수: 자주 안 쓰는 한글 음절(KS X 1001 2350자 밖)·반각 가타카나."""
+    n = 0
+    for ch in text:
+        if "\uff61" <= ch <= "\uff9f":
+            n += 1
+        elif "\uac00" <= ch <= "\ud7a3":
+            n += len(ch.encode("euc_kr")) != 2              # 2350자 밖 음절은 8바이트 조합으로 바뀜
+    return n
+
+
+def read_file(path) -> list[dict]:
+    """자막 파일(SRT/VTT)을 읽는다. 글자 인코딩: UTF-8(BOM 포함)·UTF-16(BOM) 먼저. 아니면 CP949(한국어)·CP932(일본어)로 둘 다 읽어 보고
+    깨진 글자가 적은 쪽(두 인코딩은 바이트 범위가 겹쳐 오류 없이 엉뚱하게 읽히므로 순서만으로는 못 가림)."""
+    raw = Path(path).read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return parse_srt(raw.decode("utf-16"))
+    try:
+        return parse_srt(raw.decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        pass
+    texts = []
+    for enc in ("cp949", "cp932"):
+        try:
+            texts.append(raw.decode(enc))
+        except UnicodeDecodeError:
+            continue
+    return parse_srt(min(texts, key=_odd) if texts else raw.decode("utf-8", errors="replace"))

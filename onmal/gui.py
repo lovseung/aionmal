@@ -28,6 +28,11 @@ from .version import APP_NAME, AUTHOR, RELEASE_DATE, VERSION
 
 MEDIA_EXT = {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts", ".flv", ".mp3", ".wav", ".m4a", ".aac",
              ".flac", ".ogg", ".opus", ".wma", ".mka"}
+SUB_EXT = {".srt", ".vtt"}                                # 영상 없이 자막만 불러와 번역할 수 있는 형식(저장은 SRT·VTT·TXT)
+
+
+def is_sub(path: str | None) -> bool:
+    return bool(path) and Path(path).suffix.lower() in SUB_EXT
 LANGS = [("ko", "한국어"), ("ja", "일본어"), ("zh", "중국어"), ("en", "영어"), ("es", "스페인어"), ("fr", "프랑스어"),
          ("de", "독일어"), ("ru", "러시아어"), ("pt", "포르투갈어"), ("it", "이탈리아어"), ("vi", "베트남어"), ("th", "태국어"),
          ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어"), ("tr", "터키어")]
@@ -1200,7 +1205,8 @@ class Main(QMainWindow):
     # ---------- 파일 ----------
     def pick_files(self):
         fs, _ = QFileDialog.getOpenFileNames(self, "파일 추가", self.settings.value("job/last_dir", ""),
-                                             "영상·음성 (" + " ".join("*" + e for e in sorted(MEDIA_EXT)) + ");;모든 파일 (*.*)")
+                                             "영상·음성 (" + " ".join("*" + e for e in sorted(MEDIA_EXT)) + ");;"
+                                             "자막 파일만 번역 (" + " ".join("*" + e for e in sorted(SUB_EXT)) + ");;모든 파일 (*.*)")
         if fs:
             self.settings.setValue("job/last_dir", str(Path(fs[0]).parent))
             self.add_files(fs)
@@ -1210,15 +1216,29 @@ class Main(QMainWindow):
         for f in fs:
             p = Path(f)
             if p.is_dir():
-                self.add_files([str(x) for x in sorted(p.iterdir()) if x.suffix.lower() in MEDIA_EXT])
+                self.add_files([str(x) for x in sorted(p.iterdir()) if x.suffix.lower() in MEDIA_EXT | SUB_EXT])
                 continue
-            if p.suffix.lower() not in MEDIA_EXT or str(p) in self.files:
+            if p.suffix.lower() not in MEDIA_EXT | SUB_EXT or str(p) in self.files:
                 continue
-            self.files[str(p)] = {"segments": [], "lang": "", "tgt": "", "audio_ops": []}
+            entry = {"segments": [], "lang": "", "tgt": "", "audio_ops": []}
             saved = edit.load_project(PROJ, str(p))
             if saved and saved.get("segments") is not None:
-                self.files[str(p)].update(saved)
+                entry.update(saved)
                 self.log(f"이전에 고친 내용을 불러왔습니다: {p.name} (구간 {len(saved.get('segments') or [])}개)")
+            elif is_sub(str(p)):                          # 자막 파일만: 영상 없이 원문으로 읽어 번역·저장
+                try:
+                    cues = subtitle.read_file(p)
+                except OSError as e:
+                    self.log(f"자막을 읽지 못했습니다: {p.name} ({e})")
+                    continue
+                if not cues:
+                    self.log(f"자막 줄을 찾지 못했습니다: {p.name} (SRT/VTT 형식인지 확인)")
+                    continue
+                from .asr import guess_lang
+                lang = guess_lang(" ".join(c["text"] for c in cues[:200]))
+                entry.update(lang=lang, segments=[{**c, "tr": "", "lang": lang, "uncertain": False} for c in cues])
+                self.log(f"자막 파일을 불러왔습니다: {p.name} ({len(cues)}줄, 원문 언어 추정 {lang}) — 영상 없이 ‘번역’ 후 저장할 수 있습니다.")
+            self.files[str(p)] = entry
             it = QListWidgetItem(p.name)
             it.setData(Qt.UserRole, str(p))
             it.setToolTip(str(p))
@@ -1245,9 +1265,10 @@ class Main(QMainWindow):
         if self.table.state() == QAbstractItemView.EditingState:
             self.table.setFocus()
         self.cur = path
-        self.player.load(path)
+        media_path = None if path and is_sub(path) else path   # 자막 파일만 연 경우 플레이어·파형은 비움
+        self.player.load(media_path)
         self.player.loop = None
-        self.wave.tl.load(path)
+        self.wave.tl.load(media_path)
         self.undo.setActiveStack(self.stack_for(path) if path else None)
         self.results.clear()
         self.results.setVisible(False)
@@ -2088,7 +2109,7 @@ class Main(QMainWindow):
         self.log(f"미리 듣기: {ts(a)} ~ {ts(b)} (소리 편집 반영)")
 
     def export_audio(self):
-        if not self.cur:
+        if not self.cur or self.no_media():
             return
         out = self.out_for(self.cur)
         if out is None:
@@ -2099,7 +2120,7 @@ class Main(QMainWindow):
             self._bg(lambda: media.render_audio(self.cur, self.files[self.cur].get("audio_ops", []), media.free_name(Path(f))), "오디오 내보내기")
 
     def export_video(self, replace: bool):
-        if not self.cur:
+        if not self.cur or self.no_media():
             return
         new_audio, offset = None, 0.0
         if replace:
@@ -2133,7 +2154,7 @@ class Main(QMainWindow):
     # ---------- 작업 ----------
     def update_buttons(self):
         busy = self.proc is not None
-        has = bool(self.cur)
+        has = bool(self.cur) and not is_sub(self.cur)        # 인식은 영상·음성이 있을 때만
         has_segs = bool(self.cur and self.files[self.cur]["segments"])
         self.b_asr.setEnabled(has and not busy)
         self.b_all.setEnabled(has and not busy)
@@ -2200,7 +2221,7 @@ class Main(QMainWindow):
     def next_in_queue(self):
         while self.queue:
             p = self.queue.pop(0)
-            job = self.build_job("all", p)
+            job = self.build_job("mt" if is_sub(p) else "all", p)   # 자막 파일은 번역만
             if job:
                 job["auto_save"] = True
                 self.flist.setCurrentRow(list(self.files).index(p))
@@ -2406,6 +2427,12 @@ class Main(QMainWindow):
             self.settings.setValue("job/out_dir", d)
             self.update_out_tip()
         return bool(d)
+
+    def no_media(self) -> bool:
+        if is_sub(self.cur):
+            QMessageBox.information(self, "소리 편집", "자막 파일만 연 상태라 소리·영상이 없습니다. 영상·음성 파일을 열어 주세요.")
+            return True
+        return False
 
     def is_source(self, f: str) -> bool:
         """고른 저장 경로가 작업 중인 원본 파일이면 알리고 True(원본 덮어쓰기 방지)."""
