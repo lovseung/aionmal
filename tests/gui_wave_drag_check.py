@@ -136,7 +136,7 @@ def cleared():
     return tl.range == (-1.0, -1.0) and w.range == (-1.0, -1.0)
 
 
-for name, y, t_click in (("자막 띠 빈 곳", yb, 25.0), ("파형 부분", yw, 5.0), ("구간 안쪽 빈 곳", yb, 16.5)):
+for name, y, t_click in (("구간 바깥 자막 띠 빈 곳", yb, 25.0), ("구간 바깥 파형 부분", yw, 5.0), ("구간 바로 옆 바깥", yb, 18.6)):
     tl.t0, tl.span = 0.0, 40.0
     tl.update()
     m = mark()
@@ -172,13 +172,18 @@ wait(150)
 ok("파형에서 Esc → 구간만 해제(창의 ‘작업 취소’ 단축키보다 먼저)", cleared())
 w.cancel = orig_cancel
 m = mark()
-QTest.mouseClick(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(int(tl.x_of(16.0)), yb))
+r0 = tl.range
+for name, mod, y, tc in (("자막 띠", Qt.NoModifier, yb, 16.5), ("파형 부분", Qt.NoModifier, yw, 15.3), ("Shift+클릭", Qt.ShiftModifier, yb, 17.5)):
+    QTest.mouseClick(tl, Qt.LeftButton, mod, QPoint(int(tl.x_of(tc)), y))
+    wait(300)
+    ok(f"구간 안쪽 클릭({name}) → 구간 유지, 위치만 그 자리로", m and tl.range == r0 and w.range == r0 and abs(tl.pos - tc) < 0.1, f"{tl.range} 위치 {tl.pos:.2f}")
+QTest.mouseClick(tl, Qt.LeftButton, Qt.NoModifier, QPoint(int(tl.x_of(25.0)), yb))
 wait(300)
-ok("구간 안쪽을 Shift+클릭해도 해제", m and cleared())
+ok("안쪽 클릭 뒤에도 바깥 빈 곳 클릭으로 해제", cleared())
 m = mark()
 QTest.mouseClick(tl, Qt.LeftButton, Qt.ShiftModifier, QPoint(int(tl.x_of(25.0)), yb))
 wait(300)
-ok("Shift+클릭으로 해제(전과 같음)", m and cleared())
+ok("구간 바깥 Shift+클릭으로 해제(전과 같음)", m and cleared())
 m = mark()
 m2 = mark(5.0, 8.0)
 ok("구간을 다시 그리면 새 구간으로 바뀜", m and m2 and abs(tl.range[0] - 5.0) < 0.1 and abs(tl.range[1] - 8.0) < 0.1, str(tl.range))
