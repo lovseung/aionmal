@@ -24,7 +24,7 @@ class Stopped(Exception):
 
 
 def run(job: dict) -> dict:
-    from . import models, paths
+    from . import model_info, models, paths
     stop_file = Path(job["stop_file"]) if job.get("stop_file") else None
     pause_file = Path(job["pause_file"]) if job.get("pause_file") else None
 
@@ -90,9 +90,10 @@ def run(job: dict) -> dict:
         m = models.CATALOG.get(job.get("mt_key") or "", {})
         # 30B 는 그래픽 메모리(12GB)보다 커서 --fit on 으로 일부를 CPU 에 둔다
         layers = 0 if job.get("device") == "cpu" else (None if m.get("fit") else 99)
+        think = bool(job.get("think")) and model_info.supports_think(job.get("mt_key") or "")
         with LlamaServer(Path(job["mt_model"]), gpu_layers=layers, gen=m.get("gen"),
-                         system=SYSTEM_LLM if m.get("engine") == "llm" else "") as srv:
-            emit(t="log", msg=f"번역 모델 로딩 {time.time() - t0:.1f}초")
+                         system=SYSTEM_LLM if m.get("engine") == "llm" else "", think=think) as srv:
+            emit(t="log", msg=f"번역 모델 로딩 {time.time() - t0:.1f}초" + (" · 생각 모드 켬(느림)" if think else ""))
             emit(t="stage", stage="mt")
             t0 = time.time()
             translate_segments(srv, result["segments"], job["tgt"],

@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import edit, media, models, paths, prompt_ui, subtitle, update
 from .editpanel import EditPanel, passes
-from .help import MODEL_HELP, HelpDialog
+from . import model_info
+from .help import HelpDialog
 from .player import Player
 from .skin import Canvas, SkinDialog
 from .skin import load_cfg as skin_cfg
@@ -574,7 +575,7 @@ class ModelDialog(QDialog):
             self.t.setCellWidget(r, 0, w)
             for c, val in enumerate([m["name"], m["role"], m["size"], m["license"]], 1):
                 it = QTableWidgetItem(val)
-                it.setToolTip(MODEL_HELP.get(key, m.get("note", "")))
+                it.setToolTip(model_info.card(key, m))
                 self.t.setItem(r, c, it)
             inst = models.installed(key)
             running = self.win.running_models()
@@ -838,6 +839,12 @@ class Main(QMainWindow):
             self.cb_tgt.addItem(n, c)
         self.cb_mt = combo("번역 모델", "<b>번역 모델</b><br>목록의 모델에 마우스를 올리면 자세한 설명이 나옵니다.<br>"
                                          "기본은 Gemma 4 12B 검열 해제(추천). 더 빠르게는 Hy-MT3-7B, 더 좋은 품질은 Gemma 4 26B 등 큰 모델(느림).")
+        self.ck_think = QCheckBox("생각 모드(Thinking) — 느림, 꼭 필요할 때만")
+        self.ck_think.setToolTip(model_info.THINK_HELP + "<br>지원 모델(Gemma 4 12B·26B, Qwen4 35B)을 골랐을 때만 켤 수 있습니다. "
+                                 "번역 전용 Hy-MT3는 생각 모드가 없습니다.<br>실측(이 PC): Gemma 4 12B 문장당 약 28초(끔 약 1초), Qwen4 35B 문장당 100~180초. "
+                                 "추론하다 답이 비면 그 줄만 생각 없이 다시 번역합니다.")
+        self.ck_think.setChecked(self.settings.value("job/think", "false") == "true")
+        sl.addWidget(self.ck_think)
         row = QHBoxLayout()
         b = QPushButton("번역 지시문 · 용어집…")
         b.setToolTip("<b>번역 지시문 · 용어집</b><br>수위(원문 그대로/더 강하게), 자연스럽게 다듬기, 대사 끝 마침표 빼기, 문체, "
@@ -870,6 +877,7 @@ class Main(QMainWindow):
             cb.setCurrentIndex(max(i, 0))
         self.cb_asr.currentIndexChanged.connect(self.update_chips)
         self.cb_mt.currentIndexChanged.connect(self.update_chips)
+        self.cb_mt.currentIndexChanged.connect(self.update_think)
         sl.addStretch()
         self.left_split.addWidget(sc)
         self.split.addWidget(left)
@@ -1167,13 +1175,17 @@ class Main(QMainWindow):
             for key, m in models.CATALOG.items():
                 if m["kind"] == role and self.enabled(key):
                     cb.addItem(m["name"] + ("" if models.installed(key) else "  (설치 필요)"), key)
-                    cb.setItemData(cb.count() - 1, MODEL_HELP.get(key, m.get("note", "")) + f"<br><i>크기 {m['size']} · {m['license']}</i>",
+                    cb.setItemData(cb.count() - 1, model_info.card(key, m, f"<br><i>파일 {m['size']} · {m['license']}</i>"),
                                    Qt.ToolTipRole)
             i = cb.findData(want)
             cb.setCurrentIndex(max(i, 0))
             cb.blockSignals(False)
         self.ck_align.setEnabled(self.cb_asr.currentData() == "qwen-asr" and models.installed("qwen-aligner"))
         self.update_chips()
+        self.update_think()
+
+    def update_think(self):
+        self.ck_think.setEnabled(model_info.supports_think(self.cb_mt.currentData() or ""))
 
     def running_models(self) -> set:
         if not (self.proc and self.job):
@@ -2274,6 +2286,7 @@ class Main(QMainWindow):
         self.settings.setValue("job/align", "true" if self.ck_align.isChecked() else "false")
         self.settings.setValue("job/mark", "true" if self.ck_mark.isChecked() else "false")
         self.settings.setValue("job/dialog", "true" if self.ck_dialog.isChecked() else "false")
+        self.settings.setValue("job/think", "true" if self.ck_think.isChecked() else "false")
         d = self.files[path]
         segs = d["segments"] if mode == "mt" else []
         if mode == "mt" and is_sub(path) and self.cb_src.currentData():
@@ -2282,7 +2295,7 @@ class Main(QMainWindow):
                 "src": self.cb_src.currentData() or (d["lang"] if mode == "mt" else None), "tgt": tgt or None,
                 "asr": models.CATALOG[asr_key]["engine"] if asr_key else "qwen", "asr_key": asr_key, "mt_key": mt_key,
                 "aligner": self.ck_align.isChecked() and self.ck_align.isEnabled(), "device": self.cb_dev.currentData(),
-                "diarize": self.ck_dialog.isChecked(),
+                "diarize": self.ck_dialog.isChecked(), "think": self.ck_think.isChecked() and self.ck_think.isEnabled(),
                 "mt_model": str(models.path(mt_key)) if mt_key else "", "work": str(paths.CACHE / "work"),
                 "mt_opts": prompt_ui.load_opts(), "stop_file": str(paths.CACHE / "job.stop"),
                 "pause_file": str(paths.CACHE / "job.pause")}

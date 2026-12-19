@@ -71,7 +71,7 @@ class PromptDialog(QDialog):
         self.resize(860, 680)
         self.data = _read()
         v = QVBoxLayout(self)
-        tip = QLabel("여기서 정한 지시는 모든 번역 모델(Hy-MT3 7B·30B, Gemma, gpt-oss, Qwen3)에 같은 형식으로 전달됩니다. "
+        tip = QLabel("여기서 정한 지시는 모든 번역 모델(Hy-MT3 7B·30B, Gemma 4, Qwen4)에 같은 형식으로 전달됩니다. "
                      "마우스를 올리면 항목마다 자세한 설명과 예시가 나옵니다.")
         tip.setObjectName("hint")
         tip.setWordWrap(True)
