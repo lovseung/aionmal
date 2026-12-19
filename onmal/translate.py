@@ -180,17 +180,21 @@ def check(src: str, out: str, gloss: list | None = None, target: str = "", src_l
     return ""
 
 
+THINK_BUDGET = 1024   # 생각 모드 추론 상한(토큰). 넘으면 서버가 추론을 끊고 답을 쓰게 한다
+
+
 class LlamaServer:
     GEN = {"temperature": 0.2, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05}   # 7B 카드 권장값, 온도만 낮춤
 
     def __init__(self, model: Path, gpu_layers: int | None = 99, ctx: int = 4096, gen: dict | None = None, system: str = "",
-                 parallel: int = PARALLEL):
-        """gpu_layers=None: --fit on 으로 그래픽 메모리에 맞게 GPU/CPU 분담을 자동 조절(30B MoE, 18GB > 12GB)."""
+                 parallel: int = PARALLEL, think: bool = False):
+        """think=True: 생각 모드(답 전에 추론, THINK_BUDGET 토큰까지). gpu_layers=None: --fit on 으로 그래픽 메모리에 맞게 GPU/CPU 분담을 자동 조절(30B MoE, 18GB > 12GB)."""
         # 서버는 cwd=bin/llama 로 뜨므로 상대 경로면 모델을 못 찾는다 → 절대 경로로
         self.model, self.gpu_layers, self.ctx = Path(model).resolve(), gpu_layers, ctx
         self.gen = {**self.GEN, **(gen or {})}
         self.system = system
         self.parallel = parallel
+        self.think = think
         self.proc: subprocess.Popen | None = None
         self.port = 0
 
@@ -211,7 +215,8 @@ class LlamaServer:
         self.proc = subprocess.Popen(
             [str(LLAMA), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(self.port),
              *(["--fit", "on"] if self.gpu_layers is None else ["-ngl", str(self.gpu_layers)]),
-             "-c", str(self.ctx), "-np", str(self.parallel), "--no-webui"],
+             "-c", str(self.ctx), "-np", str(self.parallel), "--no-webui",
+             *(["--reasoning-budget", str(THINK_BUDGET)] if self.think else [])],
             stdout=log, stderr=subprocess.STDOUT, creationflags=NOWIN, cwd=str(LLAMA.parent))
         t0 = time.time()
         while time.time() - t0 < timeout:
@@ -243,10 +248,18 @@ class LlamaServer:
         """(번역, 끝난 이유). 출력을 실시간(stream)으로 받다가 같은 말을 8번 넘게 되풀이하면 바로 끊는다
         (Qwen3-30B 실측: 요청 57%가 512토큰까지 되풀이, 출력 시간의 94%). 되풀이 부분은 전과 같이 한 번으로 줄인다.
         끝난 이유: 'stop' 정상, 'loop' 되풀이로 끊음, 'length' 출력 한도에 닿음(잘렸을 수 있음)."""
+        if self.think:
+            out, reason = self._chat(prompt, max_tokens + 2 * THINK_BUDGET, True)   # 추론이 답 몫을 먹지 않게 여유를 둠
+            if out or reason != "length":
+                return out, reason
+            # 실측(Gemma 4 12B): 추론만 하다 한도에 닿아 답이 빈 경우가 있음 → 그 줄만 생각 없이 다시
+        return self._chat(prompt, max_tokens, False)
+
+    def _chat(self, prompt: str, max_tokens: int, think: bool) -> tuple[str, str]:
         msgs = ([{"role": "system", "content": self.system}] if self.system else []) + [{"role": "user", "content": prompt}]
         body = {"messages": msgs, "max_tokens": max_tokens, "stream": True,
-                # Qwen 계열은 생각(thinking) 출력을 끈다. 템플릿에 없는 모델(Hy-MT3)은 무시한다
-                "chat_template_kwargs": {"enable_thinking": False},
+                # 생각 모드는 사용자가 켠 경우만(기본 끔). 템플릿에 없는 모델(Hy-MT3)은 무시한다
+                "chat_template_kwargs": {"enable_thinking": think},
                 **self.gen}                                   # 모델별 생성 설정(gpt-oss 는 chat_template_kwargs 로 추론 '낮음')
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions",
                                      data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})

@@ -1,27 +1,9 @@
-"""사용법 창과 모델별 자세한 설명(선택 목록·모델 관리 창의 말풍선에도 쓴다)."""
+"""사용법 창. 모델별 자세한 설명은 model_info.py(말풍선과 같은 내용)."""
 from __future__ import annotations
 
 from PySide6.QtWidgets import QDialog, QPushButton, QTextBrowser, QVBoxLayout
 
-MODEL_HELP = {
-    "qwen-asr": "<b>Qwen3-ASR-1.7B</b> — 기본 인식 모델<br>52개 언어, 언어 자동 감지. 정밀 시각 정렬과 함께 쓰면 자막 시각이 가장 정확합니다.<br>"
-                "시험(FLEURS 40문장 오류율): 한 2.8% · 일 6.5% · 중 9.7% · 영 4.1%<br>예) 일본어 AV, 중국 드라마, 언어를 모를 때",
-    "cohere-asr": "<b>Cohere Transcribe 2.0</b> — 고정밀 인식(14개 언어)<br>한·일·중·영·불·독·스·이·포·네·폴·그·아·베트남어.<br>"
-                  "들은 그대로(필러·반복 포함) 적고 단어 시각을 스스로 냅니다. 공개 수치상 일본어가 Qwen 보다 정확합니다.<br>"
-                  "예) 일본어·영어·프랑스어 영상에서 더 정확한 원문이 필요할 때<br>※ ‘자동 감지’면 Whisper 로 언어를 먼저 알아냅니다.",
-    "whisper-turbo": "<b>faster-whisper large-v3-turbo</b> — 가볍고 빠른 대체 엔진<br>그래픽 메모리가 적거나 빨리 훑어볼 때. "
-                     "욕을 별표(*)로 적는 경우가 보고되어 별표가 나오면 ⚠ 표시합니다.",
-    "hy-mt3-7b": "<b>Hy-MT3-7B</b> — 가벼운 번역 모델(가장 빠름)<br>그래픽카드에 전부 올라가 빠릅니다(문장당 약 0.6초).<br>예) 평소 번역, 긴 영상 여러 개",
-    "gemma4-12b": "<b>Gemma 4 12B 검열 해제</b> — 기본 번역 모델(추천)<br>욕설·성적 표현을 순화 없이 정확하고 자연스럽게 옮깁니다. "
-                  "그래픽카드 8.5GB 에 다 올라가 문장당 약 1초.<br>시험(48문장): 7B 보다 오역·약하게 옮김이 적음.<br>"
-                  "예) 성인물·드라마 대사 번역 전반",
-    "gemma4-26b": "<b>Gemma 4 26B-A4B 검열 해제</b> — 최고 품질 번역(추천, 따로 받기 15.6GB)<br>원문 수위와 말투를 가장 잘 살립니다. "
-                  "12GB 그래픽카드에 다 안 들어가 일부를 CPU 로 돌립니다(문장당 약 1.4초).<br>예) 꼭 잘 번역해야 하는 작품",
-    "gpt-oss-20b": "<b>gpt-oss-20b 검열 해제</b> — OpenAI 오픈소스 모델(따로 받기)<br>시험에서 순화·오역이 많고 느렸습니다(문장당 약 8초). 비교용.",
-    "qwen3-30b": "<b>Qwen3-30B-A3B 검열 해제</b> — (따로 받기)<br>시험에서 영어 섞임·오역·되풀이가 있었습니다. 비교용.",
-    "hy-mt3-30b": "<b>Hy-MT3-30B-A3B</b> — 고급 품질 번역(선택)<br>7B 보다 문맥·말투를 잘 살리지만 12GB 그래픽카드에 다 들어가지 않아 "
-                  "일부를 CPU 로 돌려 느립니다.<br>예) 꼭 잘 번역해야 하는 작품, 7B 결과가 어색할 때 다시 번역",
-}
+from . import model_info, models
 
 HELP_HTML = """
 <h2>Stacy Onmal AI 사용법</h2>
@@ -103,7 +85,7 @@ class HelpDialog(QDialog):
         v = QVBoxLayout(self)
         t = QTextBrowser()
         t.setOpenExternalLinks(False)
-        t.setHtml(HELP_HTML.replace("{models}", "<br><br>".join(MODEL_HELP.values())))
+        t.setHtml(HELP_HTML.replace("{models}", "<br><br>".join(model_info.card(k, models.CATALOG.get(k)) for k in model_info.INFO if k in models.CATALOG)))
         v.addWidget(t)
         b = QPushButton("닫기")
         b.clicked.connect(self.accept)

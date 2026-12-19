@@ -38,8 +38,7 @@ GitHub 파일당 2GB 제한 때문에 나눠 올립니다. 필요한 묶음의 �
 | 음성 인식(고정밀, 14개 언어) | Cohere Transcribe 2.0 | Apache 2.0 |
 | 번역(기본) | Gemma 4 12B 검열 해제 Q4_K (llama.cpp) | Apache 2.0 |
 | 번역(가벼움) | Hy-MT3-7B Q4_K_M (llama.cpp) | Apache 2.0 |
-| 번역(선택, 모델 창에서 받기) | Hy-MT3-30B-A3B · Gemma 4 26B-A4B 검열 해제 · gpt-oss-20b 검열 해제 · Qwen3-30B-A3B 검열 해제 | Apache 2.0 |
-| 번역(선택, 배포 제외) | Gemma 3 12B 검열 해제 | Gemma 이용약관 |
+| 번역(선택, 모델 창에서 받기) | Hy-MT3-30B-A3B · Gemma 4 26B-A4B 검열 해제 · Qwen4-35B-A3B 검열 해제(생각 모드 지원) | Apache 2.0 |
 
 ## 업데이트
 머리글의 **업데이트** 단추 → ‘업데이트 확인’. 프로그램과 AI 모델의 새 버전을 따로 보여 주고, 고른 것만 설치합니다. 기존 버전은 `_backup` 폴더에 보관하며, 설치 뒤 검사에 실패하면 자동으로 되돌립니다.
