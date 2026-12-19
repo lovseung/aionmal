@@ -819,7 +819,7 @@ class Main(QMainWindow):
         for c, n in LANGS:
             self.cb_tgt.addItem(n, c)
         self.cb_mt = combo("번역 모델", "<b>번역 모델</b><br>목록의 모델에 마우스를 올리면 자세한 설명이 나옵니다.<br>"
-                                         "기본은 Hy-MT3-7B(빠름). 더 좋은 번역이 필요하면 30B·Gemma 4 등 큰 모델(느림).")
+                                         "기본은 Gemma 4 12B 검열 해제(추천). 더 빠르게는 Hy-MT3-7B, 더 좋은 품질은 Gemma 4 26B 등 큰 모델(느림).")
         row = QHBoxLayout()
         b = QPushButton("번역 지시문 · 용어집…")
         b.setToolTip("<b>번역 지시문 · 용어집</b><br>수위(원문 그대로/더 강하게), 자연스럽게 다듬기, 대사 끝 마침표 빼기, 문체, "
