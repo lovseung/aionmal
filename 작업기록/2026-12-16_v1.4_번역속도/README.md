@@ -271,3 +271,13 @@ B 가 냈던 Ctrl+↓·Alt+Enter 는 뺐다. 이유: 글자 칸의 커서 이동
 - 시험: gui_layout_check 45, gui_pro_check 34, gui_edit_check 67, 단위 32, gui_smoke 통과(화면 없는 환경 offscreen). Portable v1.7 실행·종료·설정 저장 확인.
 - 사고: v1.6 실행 확인 때 창 제목 일치로 닫다가 사용자 메모장까지 닫음 → 이후 PID 로만 닫음(기억 항목 close-by-pid-only).
 - 이어서 할 일: 인식 후보 2개(갤게임 Qwen3-ASR, anime-whisper) 실측은 사용자 승인 대기. 실제 화면(offscreen 아님)에서 경계선 끌기는 사람이 확인 필요.
+
+# Ver 1.19 문서 (2026-12-17) — 통합 사용자 가이드
+- 새 `USER_GUIDE.md`(루트)와 그림 6장 `docs/guide_images/`(실제 프로그램 화면, offscreen `grab()` + 번호 표시. 표 대사·교정 제안은 예시).
+- 내용: 소개·작업 흐름도(Mermaid)·처음 실행·화면 구성(번호표)·기본 작업 순서·자막 파일만 번역·기능별 설명(편집·번역 지시문·플레이어·싱크·파형·AI 교정·찾기·출력 폴더·배치)·예시 5개·단축키·버전별 변경 이력(1.0~1.19, 배포 형태 포함)·문제 해결·알려진 제한·검증 결과.
+- 근거: CHANGELOG, `onmal/help.py`, README, 소스의 실제 단추·메뉴 문구(gui·player·wave·prompt_ui·review_ui), `models.CATALOG`, Portable `models` 폴더(17개), `gh release list`(공개 릴리스는 v1.2 가 마지막).
+- 검증: 가이드의 화면 문구 154개 모두 소스에 있음(자동 대조), 그림 6개 경로·목차 링크 모두 정상. 대조 중 찾은 불일치: 번역 모델 칸 말풍선 ‘기본은 Hy-MT3-7B’ → 실제 기본 Gemma 4 12B 로 고침(`gui.py` 한 줄, 버전 그대로).
+- 지침: CLAUDE.md 3-2 ‘사용자 가이드’ 추가(버전 올릴 때 가이드 갱신·미확인 사항 명시·문구 대조).
+- 시험: 단위 51 통과, gui_smoke 통과(말풍선 없는 컨트롤 0). Portable Full 에 gui.py·CHANGELOG·USER_GUIDE·docs 덮어씀, 실행 확인(창 제목 1.19, 응답, PID 로 닫음).
+- 알려진 제한(가이드에 명시): 프로그램 안 업데이트는 GitHub 최신 릴리스(v1.2) 기준이라 1.3~1.19 는 새 버전 알림 없음. 덧붙임 다시 번역은 실모델 재현 안 됨(가짜 서버로 시험).
+- 이어서 할 일: 버전을 올릴 때마다 USER_GUIDE.md 맨 위 버전·변경 이력·사용 방법·그림 갱신(그림 스크립트는 scratchpad `guide_shots.py` — 필요하면 tests 로 옮길 것).
