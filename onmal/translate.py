@@ -352,8 +352,8 @@ def translate_segments(server: LlamaServer, segs: list[dict], target: str, conte
         src = ("" if lang in NOSPACE else " ").join(lines)
         ctx = [x["text"] for x in segs[max(0, g[0] - context_lines):g[0]] if x.get("text")]
         if o["skip_interj"] and is_interj(src):
-            for i in g:                                    # 단독 감탄사·신음 줄: 모델에 보내지 않고 원문 그대로 둔다(사용자 기준)
-                segs[i]["tr"], segs[i]["tr_flag"] = segs[i].get("text") or "", ""
+            for i in g:                                    # 단독 감탄사·신음 줄: 모델에 보내지 않고 번역 칸을 비운다(원문 언어가 번역 칸에 남지 않게, 사용자 지시 2026-12-20)
+                segs[i]["tr"], segs[i]["tr_flag"] = "", ""
             return
         out, reason = server.chat_ex(build_prompt(src, target, ctx, {**o, "src": lang}), max_tokens_for(src)) if src else ("", "stop")
         flag = check(src, out, o["glossary"] if o["use_glossary"] else None, target, lang, bool(o["instructions"].strip())) if src else ""

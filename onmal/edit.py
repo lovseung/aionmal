@@ -87,6 +87,56 @@ def shift(segs: list[dict], rows: list[int] | None, sec: float) -> None:
         segs[r]["edited"] = True
 
 
+NEIGHBOR_MIN = 0.5     # 겹침을 풀려고 앞 줄 끝을 줄일 때 앞 줄에 남기는 최소 길이(초)
+
+
+def _ts(t: float) -> str:
+    m, s = divmod(max(t, 0.0), 60)
+    return f"{int(m // 60):02d}:{int(m % 60):02d}:{s:06.3f}"
+
+
+def fit_timing(segs: list[dict], i: int, st: float, en: float, notes: list | None = None, min_gap: float = RULES["min_gap"]) -> list[str]:
+    """i 번째 줄을 (st, en) 으로 바꾸되 앞뒤 줄과 겹치지 않게 맞춘다(시간을 바꾸는 모든 편집이 지남). 맞춘 내용을 notes 에 적는다.
+    - 끝 ≤ 시작이면 ValueError(역전 금지).
+    - 다음 줄과 겹치면: 다음 줄 시작(말 시작)은 그대로 두고 이 줄 끝을 다음 줄 시작 - min_gap 으로 당긴다.
+    - 앞 줄과 겹치면: 앞 줄이 NEIGHBOR_MIN 이상 남으면 앞 줄 끝(말이 끝난 뒤 여운)을 줄이고, 아니면 이 줄 시작을 앞 줄 끝 + min_gap 으로 민다.
+    - 그래도 0.1초가 안 남으면 ValueError(자리가 없음 — 사용자가 앞뒤 줄을 직접 고침). 원래 겹치지 않으면 앞뒤 줄은 건드리지 않는다."""
+    notes = [] if notes is None else notes
+    st, en = round(max(0.0, st), 3), round(en, 3)
+    if en <= st:
+        raise ValueError(f"{i + 1}번 끝({_ts(en)})이 시작({_ts(st)})보다 빠르거나 같습니다")
+    if i + 1 < len(segs) and en > segs[i + 1]["start"]:
+        en = round(segs[i + 1]["start"] - min_gap, 3)
+        notes.append(f"{i + 1}번 끝을 다음 줄 시작 앞 {_ts(en)} 로 당김")
+    prev_cut = None
+    if i > 0 and st < segs[i - 1]["end"]:
+        p = segs[i - 1]
+        if round(st - min_gap, 3) - p["start"] >= NEIGHBOR_MIN:
+            prev_cut = round(st - min_gap, 3)
+        else:
+            st = round(p["end"] + min_gap, 3)
+            notes.append(f"{i + 1}번 시작을 앞 줄 끝 뒤 {_ts(st)} 로 밂")
+    if en - st < 0.1:
+        raise ValueError(f"{i + 1}번은 앞뒤 줄 사이에 자리가 없어 겹치지 않게 맞출 수 없습니다. 앞뒤 줄의 시간을 먼저 줄이세요")
+    if prev_cut is not None:
+        segs[i - 1].update(end=prev_cut, edited=True)
+        notes.append(f"{i}번(앞 줄) 끝을 {_ts(prev_cut)} 로 줄임")
+    segs[i].update(start=st, end=en, edited=True)
+    return notes
+
+
+def shift_fit(segs: list[dict], rows: list[int] | None, sec: float, notes: list | None = None) -> list[str]:
+    """고른 줄들을 sec 초 옮긴 뒤, 옮긴 묶음의 바깥 경계(앞 줄·다음 줄)와 겹치면 fit_timing 으로 맞춘다."""
+    notes = [] if notes is None else notes
+    rows = list(range(len(segs))) if rows is None else rows
+    shift(segs, rows, sec)
+    rs = set(rows)
+    for r in sorted(rs):
+        if (r - 1 >= 0 and r - 1 not in rs) or (r + 1 < len(segs) and r + 1 not in rs):
+            fit_timing(segs, r, segs[r]["start"], segs[r]["end"], notes)
+    return notes
+
+
 def fix_gaps(segs: list[dict], min_gap: float = RULES["min_gap"], bridge: float = 0.5) -> int:
     """겹침·너무 좁은 간격을 min_gap 으로 벌리고, bridge 초보다 짧은 틈은 앞 줄을 늘려 메운다(깜박임 방지). 고친 줄 수."""
     n = 0

@@ -1,0 +1,32 @@
+# 2026-12-20 — 수정 요청서 3건(편집기·모델·음성 인식·싱크 / 자연화·학습 / 쉬운 사용)
+
+## 현재 상태
+- 버전: Ver 1.20 (A단계 끝). 에이전트 2명: 주 1명(코드·UI·시험·모델 정리), 하위 1명(QLoRA 학습 조사, 읽기 전용, 끝남).
+- 사용자 결정(2026-12-20): 번역 모델만 정리(음성 모델 유지) · 목록 확인 후 실제 삭제 · 단계별 진행 · 학습 조사만 하위 에이전트 · 순서 B → 자연화(F1) → C → D → E → 학습(F2) · UI/UX 쉬운 사용은 모든 단계 공통 기준(CLAUDE.md 3-3).
+
+## 완료 — A단계(요청서 1·2·3·5·6번)
+- 1 감탄사 줄 번역 비움(`translate.py`), AI 교정이 그 줄을 채우지 않음(`review.py`). 원인: 단독 감탄사 줄에 원문을 복사하고 있었음.
+- 2 파형 세로 크기(`wave.py` VZOOMS, −/+·Alt+휠, `wave/vzoom` 기억).
+- 3 재생 중인 줄 노란 테두리·바탕(`gui.py` MultiLineDelegate.play_row). 상태 칸 색은 덮지 않음.
+- 5 겹침 방지 `edit.fit_timing`·`edit.shift_fit` 로 시간 편집 경로 모두 통일(표·편집 영역·F9~F12·±ms·파형 끌기 미리보기·시간 이동·새 줄).
+- 6 파형에서 새 자막(구간+Insert, 재생 위치+Insert, 오른쪽 클릭) → 표 글자 칸 바로 입력(`gui.type_new_row`).
+- 시험: 단위 56, `tests/gui_v120_check.py` 36(설정 폴더 사본 사용 — 사용자 설정 파일 안 건드림), 편집 68, 전문 편집 34, AI 교정 26, gui_smoke 통과.
+
+## 알려진 오류(이번 변경 전부터 있던 것 — 변경 전 코드 8152768 로 같은 시험을 돌려 똑같이 실패 확인)
+- gui_layout_check: '재실행 후 크기 복원: 가로 세 칸(왼쪽↔가운데)' [383, 838, 675] → [383, 799, 675].
+- gui_wave_drag_check: '[파형 부분, 왼쪽으로 밀기] 놓은 뒤 위치 유지(±60ms)' 영상 31.937 / 기대 32.0(10fps 시험 영상의 프레임 단위 이동으로 보임, 미확인).
+
+## 작업 중 사고와 처리
+- 시험 첫 실행이 한글 출력 오류로 멈추면서 사용자 `config/settings.ini` 에 `[wave] vzoom` 값을 남김 → 그 두 줄만 지워 복원. 이후 시험은 설정 폴더 사본을 씀. 기존 시험 실행 전후에는 settings.ini 를 백업·복원.
+- QTest.keyClicks 로 한글을 넣으면 Qt 가 프로세스를 끝냄(기존 기록과 같음) → insertPlainText 사용.
+
+## QLoRA 조사 결과(하위 에이전트)
+- runtime: torch 2.11.0+cu128 있음, peft·trl·bitsandbytes·unsloth 없음. transformers 4.57.6 고정(Qwen3-ASR) → 학습 환경은 runtime 과 분리 필수.
+- 표준 QLoRA 현실적: Gemma 4 12B 검열해제(원본 huihui-ai/…-12B-it-qat-q4_0-unquantized-abliterated 23.9GB), Hy-MT3-7B(tencent/Hy-MT3-7B 15GB). MoE 3종은 표준 불가, Unsloth GGUF 학습(기존 GGUF 고정, LoRA 만, Windows 지원)으로 가능성 — 실측 필요.
+- 결과 적용: convert_lora_to_gguf.py → llama-server `--lora`(현재 b13171 에 옵션 있음).
+
+## 이어서 할 일
+1. B: 번역 모델 7개 삭제(사용자 승인 133.9GB, 폴더 10개) → 목록·코드 정리 → 유지 5개 실행 확인 → 12번 모델 상세 설명·Thinking 전환.
+2. F1: 번역 방식 3가지(원문 충실 / 자연스러운 대화체(기본) / 대화체 + 문맥 교정), 2차 자연화 켜기·끄기.
+3. C(7 선택 구간 번역, 4 교정 도구에 플레이어·파형) → D(9 음성 인식: Whisper large-v3, WhisperX, Kotoba-Whisper-v2.1, ReazonSpeech-k2-v2, Montreal Forced Aligner 추가 — Qwen3-ForcedAligner 는 이미 있음) → E(10 싱크 보정, 설계 승인 먼저) → F2(수정 데이터 저장·검수·QLoRA).
+4. 마지막: 처음 쓰는 사람 관점 사용성 점검, Portable 갱신·폴더 이름, 최종 보고.

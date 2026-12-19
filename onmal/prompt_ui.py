@@ -58,7 +58,7 @@ def summary(o: dict) -> str:
     if o["instructions"].strip():
         parts.append(f"지시 {len([x for x in o['instructions'].splitlines() if x.strip()])}줄")
     if o.get("skip_interj"):
-        parts.append("감탄사 줄 원문 유지")
+        parts.append("감탄사 줄 번역 비움")
     if o["use_glossary"]:
         parts.append(f"용어집 {len(o['glossary'])}개")
     return " · ".join(parts)
@@ -152,7 +152,7 @@ class PromptDialog(QDialog):
                                  "번역에 정한 말이 없으면 표에 ‘⚠ 용어집 미적용’으로 표시합니다.")
         self.ck_interj = QCheckBox("신음·감탄사만 있는 줄은 번역하지 않음")
         self.ck_interj.setToolTip("<b>신음·감탄사만 있는 줄은 번역하지 않음</b> (기본 켬)<br>원문 줄 전체가 감탄사·신음뿐이면 번역 모델에 보내지 않고 "
-                                  "<b>원문 그대로</b> 둡니다.<br>예) あっ / あっあっ / んっ / はぁ / Hmm. / Oh. → 원문 그대로<br>"
+                                  "<b>번역 칸을 비웁니다</b>(원문 언어가 번역 칸에 남지 않음. 번역 자막 파일에서도 빠짐).<br>예) あっ / あっあっ / んっ / はぁ / Hmm. / Oh. → 빈칸<br>"
                                   "뜻이 있는 문장이 이어지면 감탄사까지 함께 번역합니다.<br>예) あっ、そこ気持ちいい → 아, 거기 기분 좋아<br>"
                                   "번역 모델은 ‘번역하지 말 것’ 지시를 잘 지키지 못해 프로그램이 직접 거릅니다.<br>"
                                   "단독 소리 줄도 번역하게 하려면(예: 지시문 ‘신음은 한국어 의성어로’) 이 칸을 끄세요. 문장 속 감탄사는 사용자 지시문이 우선합니다.")

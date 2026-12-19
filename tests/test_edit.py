@@ -121,3 +121,61 @@ def test_undo_redo_random_stress():
     o.files["f"]["segments"][0]["text"] = "새 편집"
     st.push(edit.Snap(o, "f", before, edit.snap(o.files["f"]), "text"))
     assert not st.canRedo()
+
+
+def _three():
+    return [{"start": 0.0, "end": 2.0}, {"start": 3.0, "end": 5.0}, {"start": 6.0, "end": 8.0}]
+
+
+def test_fit_timing_no_overlap_and_no_reverse():
+    """2026-12-20: 시작·끝·길이를 바꿔도 이웃과 겹치지 않음, 역전 금지, 자리 없으면 거부."""
+    import pytest
+    from onmal.edit import RULES, fit_timing
+    g = RULES["min_gap"]
+    s = _three()
+    n = fit_timing(s, 1, 3.0, 7.0)                         # 끝을 다음 줄 안으로 → 다음 줄 시작(말 시작)은 그대로, 이 줄 끝을 당김
+    assert s[2]["start"] == 6.0 and s[1]["end"] == round(6.0 - g, 3) and n
+    s = _three()
+    fit_timing(s, 1, 1.0, 5.0)                             # 시작을 앞 줄 안으로 → 앞 줄(2초)이 0.5초 넘게 남으므로 앞 줄 끝을 줄임
+    assert s[0]["end"] == round(1.0 - g, 3) and s[1]["start"] == 1.0
+    s = _three()
+    fit_timing(s, 1, 0.3, 5.0)                             # 앞 줄이 0.5초도 안 남게 되면 이 줄 시작을 앞 줄 끝 뒤로
+    assert s[0]["end"] == 2.0 and s[1]["start"] == round(2.0 + g, 3)
+    s = _three()
+    with pytest.raises(ValueError):
+        fit_timing(s, 1, 4.0, 4.0)                         # 역전·0초
+    with pytest.raises(ValueError):
+        fit_timing(s, 1, 5.0, 3.5)
+    t = [{"start": 0.0, "end": 0.3}, {"start": 0.4, "end": 0.5}, {"start": 0.55, "end": 1.0}]
+    with pytest.raises(ValueError):
+        fit_timing(t, 1, 0.1, 0.9)                         # 앞뒤 줄 사이에 자리가 없음
+    assert t[0]["end"] == 0.3                              # 실패하면 이웃도 그대로
+    s = _three()
+    assert fit_timing(s, 1, 3.5, 4.5) == [] and s[0]["end"] == 2.0 and s[2]["start"] == 6.0   # 겹치지 않으면 이웃 그대로
+
+
+def test_fit_timing_repeated_edits_never_overlap():
+    import random
+    from onmal.edit import fit_timing
+    rnd = random.Random(7)
+    s = [{"start": k * 2.0, "end": k * 2.0 + 1.5} for k in range(20)]
+    for _ in range(2000):
+        i = rnd.randrange(len(s))
+        a = s[i]["start"] + rnd.uniform(-3, 3)
+        b = a + rnd.uniform(0.05, 5)
+        try:
+            fit_timing(s, i, a, b)
+        except ValueError:
+            pass
+        assert all(x["end"] > x["start"] for x in s)
+        assert all(s[k]["end"] <= s[k + 1]["start"] for k in range(len(s) - 1))
+
+
+def test_shift_fit_keeps_block_boundaries():
+    from onmal.edit import shift_fit
+    s = _three()
+    shift_fit(s, [1], 1.5)                                 # 3~5 → 4.5~6.5 는 다음 줄(6.0)과 겹침 → 끝을 당김
+    assert s[1]["end"] < s[2]["start"] and s[1]["start"] == 4.5
+    s = _three()
+    shift_fit(s, None, 1.0)                                # 전체 이동은 서로 간격 그대로
+    assert [x["start"] for x in s] == [1.0, 4.0, 7.0]

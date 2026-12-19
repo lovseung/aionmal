@@ -3,7 +3,7 @@
 파형: FFmpeg 로 8kHz 모노를 받아 10ms 마다 최소·최대 값 쌍을 만든다(BBC audiowaveform 과 같은 방식). 2시간 영상도 약 3MB,
 cache/wave 에 저장해 두 번째부터는 바로 뜬다. 확대·축소는 화면 폭에 맞춰 그 쌍들을 다시 묶어 그린다.
 조작: 파형 클릭 = 그 위치로 이동 · 파형(자막 띠 빈 곳 포함) 끌기 = 파형을 잡아 좌우로 밀며 영상과 함께 탐색 · Shift+끌기 = 구간 선택(반복 재생·오디오 편집) · 자막 상자 양 끝 끌기 = 길이 · 가운데 끌기 = 위치
-· Ctrl+휠 = 확대/축소 · 휠 = 앞뒤 이동 · Space = 재생/멈춤. 원본 파일은 읽기만 한다.
+· Ctrl+휠 = 확대/축소 · Alt+휠 = 파형 세로 크기 · 휠 = 앞뒤 이동 · Space = 재생/멈춤. 원본 파일은 읽기만 한다.
 """
 from __future__ import annotations
 
@@ -14,12 +14,13 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QMenu, QScrollBar, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QScrollBar, QToolTip, QVBoxLayout, QWidget
 
-from . import media, paths
+from . import edit, media, paths
 
 RATE = 100            # 초당 봉우리 쌍 개수(10ms)
 EDGE = 6              # 자막 상자 끝을 잡는 폭(픽셀)
+VZOOMS = (0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0)   # 파형 세로 배율(그리기만 바뀜, 시간·자료와 무관)
 
 
 def peaks_file(path: str) -> Path:
@@ -96,6 +97,7 @@ class Timeline(QWidget):
     timingPreview = Signal(int, float, float)          # 끄는 동안 (줄, 시작, 끝) — 표 시각 칸 실시간 표시용
     scrubbing = Signal(bool)                           # 파형을 끌어 탐색 시작(True)·끝(False)
     deleteRequested = Signal(int)                      # 고른 자막 상자에서 Delete — 표의 줄 삭제와 같은 경로(되돌리기 포함)
+    vzoomChanged = Signal(float)                       # 파형 세로 배율이 바뀜(Alt+휠)
 
     def __init__(self):
         super().__init__()
@@ -113,9 +115,11 @@ class Timeline(QWidget):
         self.range = (-1.0, -1.0)
         self.drag = None             # ("scrub"|"range"|"move"|"start"|"end", 줄, 잡은 시각, 원래 시작, 원래 끝)
         self.preview = None          # 끄는 중인 (줄, 시작, 끝)
+        self.preview_prev = None     # 끄는 동안 겹침을 풀려고 줄어들 앞 줄의 끝(edit.fit_timing 과 같은 결과)
         self.loader = None
         self.follow = True
         self._box_live = False
+        self.vzoom = 1.0             # 파형 세로 배율
 
     # ---------- 자료 ----------
     def load(self, path: str | None):
@@ -203,8 +207,10 @@ class Timeline(QWidget):
                         mn, mx = mn * g, mx * g
                     p.setPen(QPen(QColor("#3FA36B"), 1))
                     xs = (np.arange(len(mn)) * per) / max(len(seg), 1) * (b - a) / RATE / self.span * w
+                    k = mid * 0.95 * self.vzoom
+                    mn, mx = np.clip(mn * k, -mid, mid), np.clip(mx * k, -mid, mid)     # 키운 파형은 칸 안에서 자른다
                     for x, lo, hi in zip(xs, mn, mx):
-                        p.drawLine(QPointF(x, mid - hi * mid * 0.95), QPointF(x, mid - lo * mid * 0.95))
+                        p.drawLine(QPointF(x, mid - hi), QPointF(x, mid - lo))
         else:
             p.setPen(QColor("#555A66"))
             p.drawText(QRectF(0, 0, w, wave_h), Qt.AlignCenter, "파형을 만드는 중…" if self.path and self.loader and self.loader.isRunning()
@@ -232,6 +238,8 @@ class Timeline(QWidget):
         tm = [(s["start"], s["end"]) for s in self.segs]
         if self.preview and 0 <= self.preview[0] < len(tm):
             tm[self.preview[0]] = (self.preview[1], self.preview[2])   # 끄는 중인 시각으로 이웃 상자의 겹침도 같이 표시
+            if self.preview_prev is not None and self.preview[0] > 0:
+                tm[self.preview[0] - 1] = (tm[self.preview[0] - 1][0], self.preview_prev)
         for i, s in enumerate(self.segs):
             st, en = tm[i]
             x0, x1 = self.x_of(st), self.x_of(en)
@@ -325,6 +333,15 @@ class Timeline(QWidget):
             na = min(max(0.0, a + d), b - 0.1)
         elif kind == "end":
             nb = max(b + d, a + 0.1)
+        # 놓았을 때 적용될 결과(앞뒤 줄과 겹치지 않게 맞춤)를 그대로 미리 보여 준다. 자리가 없으면 직전 미리보기에 머문다
+        lo = max(0, i - 1)
+        near = [dict(x) for x in self.segs[lo:i + 2]]
+        try:
+            edit.fit_timing(near, i - lo, na, nb)
+        except ValueError:
+            return
+        na, nb = near[i - lo]["start"], near[i - lo]["end"]
+        self.preview_prev = near[0]["end"] if i > 0 and near[0]["end"] != self.segs[i - 1]["end"] else None
         self.preview = (i, round(na, 3), round(nb, 3))
         if not self._box_live:                       # 실제로 움직이기 시작할 때 한 번: 재생 중이면 잠시 멈춤
             self._box_live = True
@@ -332,9 +349,7 @@ class Timeline(QWidget):
         self.pos = nb if kind == "end" else na       # 영상은 조절하는 쪽 시각을 보여 준다(시작·이동 = 시작, 끝 = 끝)
         self.seekRequested.emit(self.pos)
         self.timingPreview.emit(i, *self.preview[1:])
-        prev_end = self.segs[i - 1]["end"] if i > 0 else None
-        nxt = self.segs[i + 1]["start"] if i + 1 < len(self.segs) else None
-        warn = (" · 앞 줄과 겹침" if prev_end is not None and na < prev_end else "") + (" · 다음 줄과 겹침" if nxt is not None and nb > nxt else "")
+        warn = f" · 앞 줄 끝을 {hhmmss(self.preview_prev)} 로 줄임" if self.preview_prev is not None else ""
         QToolTip.showText(e.globalPosition().toPoint(), f"{i + 1}번  {hhmmss(na)} → {hhmmss(nb)}  ({nb - na:.2f}초){warn}", self)
         self.update()
 
@@ -371,6 +386,7 @@ class Timeline(QWidget):
             self.preview = None
             self.timingChanged.emit(i, na, nb)
         self.preview = None
+        self.preview_prev = None
         self.update()
 
     def mouseDoubleClickEvent(self, e):
@@ -378,8 +394,22 @@ class Timeline(QWidget):
         if hit:
             self.rowDoubleClicked.emit(hit[0])
 
+    def set_vzoom(self, z: float):
+        z = min(VZOOMS, key=lambda v: abs(v - z))
+        if z != self.vzoom:
+            self.vzoom = z
+            self.vzoomChanged.emit(z)
+            self.update()
+
+    def step_vzoom(self, d: int):
+        i = min(range(len(VZOOMS)), key=lambda j: abs(VZOOMS[j] - self.vzoom))
+        self.set_vzoom(VZOOMS[min(max(i + d, 0), len(VZOOMS) - 1)])
+
     def wheelEvent(self, e):
-        k = e.angleDelta().y()
+        k = e.angleDelta().y() or e.angleDelta().x()        # Windows 는 Alt+휠을 가로 휠(x)로 보낸다
+        if e.modifiers() & Qt.AltModifier:                 # 파형 세로 크기만 바꾼다(시간 축·위치는 그대로)
+            self.step_vzoom(1 if k > 0 else -1)
+            return
         if e.modifiers() & Qt.ControlModifier:             # 마우스 위치를 중심으로 확대·축소
             t = self.t_of(e.position().x())
             self.span = min(max(self.span * (0.8 if k > 0 else 1.25), 1.0), max(self.dur, 30.0))
@@ -403,6 +433,9 @@ class Timeline(QWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Space:
             self.toggleRequested.emit()
+        elif e.key() == Qt.Key_Insert and not e.modifiers():
+            # 구간이 있으면 그 구간, 없으면 재생 위치부터 2초를 새 자막으로(바로 입력)
+            self.audioOp.emit("newrow", *self.range) if self.range[0] >= 0 else self.audioOp.emit("newhere", self.pos, self.pos)
         elif e.key() == Qt.Key_Delete and not e.modifiers() and 0 <= self.sel_row < len(self.segs) and self.drag is None:
             self.deleteRequested.emit(self.sel_row)
         elif e.key() == Qt.Key_Escape:
@@ -422,7 +455,7 @@ class Timeline(QWidget):
                          ("고른 구간 소리 +6dB", "gain+6"), ("고른 구간 소리 -6dB", "gain-6"), ("고른 구간 무음", "mute"),
                          ("고른 구간 페이드 인", "fade_in"), ("고른 구간 페이드 아웃", "fade_out"),
                          ("고른 구간 소리 편집 지우기", "clear"), (None, None),
-                         ("고른 구간 편집 결과 미리 듣기", "preview"), ("고른 구간을 새 자막 줄로", "newrow")):
+                         ("고른 구간 편집 결과 미리 듣기", "preview"), ("고른 구간을 새 자막으로(바로 입력, Insert)", "newrow")):
             if text is None:
                 m.addSeparator()
                 continue
@@ -431,6 +464,8 @@ class Timeline(QWidget):
         if not has:
             m.addSeparator()
             m.addAction("(Shift+끌기로 구간을 먼저 고르세요)").setEnabled(False)
+        m.addSeparator()
+        m.addAction("여기에 새 자막 추가(2초, 바로 입력)", lambda: self.audioOp.emit("newhere", t, t))
         m.exec(gpos)
 
 
@@ -442,24 +477,60 @@ def hhmmss(t: float) -> str:
 class WavePanel(QWidget):
     """타임라인 + 가로 스크롤."""
 
-    def __init__(self):
+    def __init__(self, settings=None):
         super().__init__()
+        self.settings = settings
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         self.tl = Timeline()
         self.tl.setToolTip("<b>파형 · 자막 타임라인</b><br>파형 클릭: 그 위치로 이동 · 파형을 누른 채 좌우로 끌기: 파형을 잡아 밀며 영상과 함께 탐색<br>"
                            "(왼쪽으로 밀면 앞으로, 오른쪽으로 밀면 뒤로 · 자막 띠의 빈 곳도 같음) · Shift+끌기: 구간 선택(오른쪽 클릭 메뉴로 반복·소리 편집)<br>"
-                           "자막 상자 끝 끌기: 시작·끝 조절 · 가운데 끌기: 길이 그대로 옮기기(앞뒤 줄과 겹치는 쪽으로는 안 감) · 빨간 상자: 앞뒤 줄과 겹침<br>"
+                           "자막 상자 끝 끌기: 시작·끝 조절(다음 줄 시작에서 멈춤, 앞 줄은 0.5초 이상 남으면 끝이 줄어듦) · 가운데 끌기: 길이 그대로 옮기기 · 빨간 상자: 앞뒤 줄과 겹침<br>"
                            "자막 상자 클릭: 그 줄 선택 · Delete: 고른 자막 삭제(Ctrl+Z 로 되돌리기)<br>"
-                           "Ctrl+휠: 확대/축소 · 휠: 앞뒤로 · Space: 재생/멈춤 · 구간 바깥 빈 곳 클릭 또는 Esc: 구간 선택 지우기")
+                           "<b>새 자막</b>: Shift+끌기로 구간을 고르고 Insert(또는 오른쪽 클릭 → 고른 구간을 새 자막으로) · 구간 없이 Insert = 재생 위치부터 2초 · "
+                           "넣자마자 표의 글자 칸이 열려 바로 입력합니다<br>"
+                           "Ctrl+휠: 확대/축소 · Alt+휠: 파형 세로 크기 · 휠: 앞뒤로 · Space: 재생/멈춤 · 구간 바깥 빈 곳 클릭 또는 Esc: 구간 선택 지우기")
         v.addWidget(self.tl, 1)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
         self.bar = QScrollBar(Qt.Horizontal)
         self.bar.valueChanged.connect(self._scrolled)
-        v.addWidget(self.bar)
+        row.addWidget(self.bar, 1)
+        tip = ("<b>파형 세로 크기</b><br>소리가 작아 파형이 잘 안 보일 때 키웁니다(0.5배~16배). 그리는 크기만 바뀌고 "
+               "소리·자막 시간은 바뀌지 않습니다.<br>Alt+휠로도 바꿀 수 있고, 배율 글자를 두 번 누르면 1배로 돌아갑니다. 껐다 켜도 기억합니다.")
+        self.b_vdn, self.b_vup = QPushButton("−"), QPushButton("+")
+        self.lb_vz = QLabel()
+        self.lb_vz.setAlignment(Qt.AlignCenter)
+        self.lb_vz.setMinimumWidth(52)
+        for wdg in (self.b_vdn, self.lb_vz, self.b_vup):
+            wdg.setToolTip(tip)
+        for b in (self.b_vdn, self.b_vup):
+            b.setFixedSize(22, 18)
+            b.setFocusPolicy(Qt.NoFocus)
+        self.b_vdn.clicked.connect(lambda: self.tl.step_vzoom(-1))
+        self.b_vup.clicked.connect(lambda: self.tl.step_vzoom(1))
+        self.lb_vz.mouseDoubleClickEvent = lambda _e: self.tl.set_vzoom(1.0)
+        row.addWidget(self.b_vdn)
+        row.addWidget(self.lb_vz)
+        row.addWidget(self.b_vup)
+        v.addLayout(row)
+        self.tl.vzoomChanged.connect(self._vzoom_changed)
+        try:
+            z = float(settings.value("wave/vzoom", 1.0)) if settings else 1.0
+        except (TypeError, ValueError):
+            z = 1.0
+        self.tl.set_vzoom(z)
+        self._vzoom_changed(self.tl.vzoom)
         self.t = QTimer(self)
         self.t.timeout.connect(self._sync_bar)
         self.t.start(200)
+
+    def _vzoom_changed(self, z: float):
+        self.lb_vz.setText(f"파형 {z:g}배")
+        if self.settings is not None:
+            self.settings.setValue("wave/vzoom", z)
 
     def _scrolled(self, v: int):
         if abs(v / 10 - self.tl.t0) > 0.05:
