@@ -172,6 +172,8 @@ class LineEditor(QPlainTextEdit):
 
 class MultiLineDelegate(QStyledItemDelegate):
     accent, sel = QColor("#FF7A45"), QColor("#3A2F2A")      # apply_theme 이 테마 색으로 바꿈
+    play = QColor("#F5C400")                                # 재생 중인 줄: 파형 재생선과 같은 노란색(고른 줄의 주황과 구분)
+    play_row = -1
 
     def paint(self, painter, option, index):
         selected = bool(option.state & QStyle.State_Selected)
@@ -186,6 +188,22 @@ class MultiLineDelegate(QStyledItemDelegate):
             painter.fillRect(option.rect, c)
         if selected and index.column() == 0:
             painter.fillRect(QRect(option.rect.left(), option.rect.top(), 4, option.rect.height()), self.accent)
+        if index.row() == self.play_row:                 # 재생 중인 줄: 옅은 노란 바탕 + 줄 전체 노란 테두리(2px)
+            painter.save()
+            if index.data(Qt.BackgroundRole) is None:     # ✎·⚠·문제 칸 색은 덮지 않음(테두리만)
+                c = QColor(self.play)
+                c.setAlpha(64)
+                painter.fillRect(option.rect, c)
+            r, last = option.rect, index.model().columnCount() - 1
+            painter.setPen(QPen(self.play, 2))
+            painter.drawLine(r.left(), r.top() + 1, r.right(), r.top() + 1)
+            painter.drawLine(r.left(), r.bottom(), r.right(), r.bottom())
+            if index.column() == 0:
+                painter.drawLine(r.left() + 1, r.top(), r.left() + 1, r.bottom())
+                painter.fillRect(QRect(r.left() + 4, r.top(), 4, r.height()), self.play)
+            if index.column() == last:
+                painter.drawLine(r.right(), r.top(), r.right(), r.bottom())
+            painter.restore()
         if option.state & QStyle.State_HasFocus:
             painter.save()
             painter.setPen(QPen(self.accent, 1.5))
@@ -913,7 +931,7 @@ class Main(QMainWindow):
         self.player.rowChanged.connect(self.on_play_row)
         self.player.setStartHere.connect(lambda r, t: self.set_time(r, 1, t))
         self.player.setEndHere.connect(lambda r, t: self.set_time(r, 2, t))
-        self.wave = WavePanel()
+        self.wave = WavePanel(self.settings)
         tl = self.wave.tl
         tl.seekRequested.connect(self.wave_seek)
         self.scrub_on, self.seek_want, self.seek_sent = False, 0.0, None
@@ -1425,15 +1443,14 @@ class Main(QMainWindow):
         if self.filling or not self.cur:
             return
         r, c, v = it.row(), it.column(), it.text()
+        notes: list[str] = []
         self.forget_row(r)                              # 표 칸이 자료와 달라졌음: 실패·무변경이면 다시 그려 되돌림
 
         def fn(segs, _d):
             s = segs[r]
             if c in (C_ST, C_EN):
-                t = parse_ts(v)
-                s["start" if c == C_ST else "end"] = round(t, 3)
-                if s["end"] <= s["start"]:
-                    raise ValueError(f"끝({ts(s['end'])})이 시작({ts(s['start'])})보다 빠릅니다")
+                t = round(parse_ts(v), 3)
+                edit.fit_timing(segs, r, t if c == C_ST else s["start"], t if c == C_EN else s["end"], notes)
             elif c == C_SPK:
                 s["spk"] = v.strip().upper()[:3]
             elif c == C_TXT:
@@ -1448,6 +1465,8 @@ class Main(QMainWindow):
         try:
             if not self.apply(fn, f"{r + 1}번 {name} 고침", r):
                 QTimer.singleShot(0, lambda: self.fill_table(keep_row=r))     # 바뀐 게 없거나 실패: 표를 원래 값으로
+            else:
+                self.fit_log(notes)
         except ValueError:
             self.log(f"시각 형식이 맞지 않습니다: {v} (예: 00:01:02.500)")
             QTimer.singleShot(0, lambda: self.fill_table(keep_row=r))
@@ -1474,6 +1493,10 @@ class Main(QMainWindow):
                 self.player.seek_to(self.segs()[r]["start"], play=False)
 
     def on_play_row(self, r: int):
+        d = self.table.itemDelegate()
+        if isinstance(d, MultiLineDelegate) and d.play_row != r:
+            d.play_row = r                                  # 재생 위치 줄 표시는 편집 중에도 따라간다(선택은 그대로)
+            self.table.viewport().update()
         if r >= 0 and r < self.table.rowCount() and self.table.state() != QAbstractItemView.EditingState and not self.edp.has_focus():
             self.select_only(r)
             self.table.scrollToItem(self.table.item(r, 0), QAbstractItemView.PositionAtCenter)
@@ -1481,13 +1504,16 @@ class Main(QMainWindow):
 
     def set_time(self, r: int, col: int, t: float):
         """플레이어 메뉴 ‘지금 위치를 시작/끝으로’: 싱크가 어긋난 줄을 손으로 맞춤."""
+        notes: list[str] = []
+
         def fn(segs, _d):
             s = segs[r]
-            s["start" if col == 1 else "end"] = round(t, 3)
-            if s["end"] <= s["start"]:
-                s["end"] = round(s["start"] + 0.5, 3)
-            s["edited"] = True
+            st, en = (round(t, 3), s["end"]) if col == 1 else (s["start"], round(t, 3))
+            if col == 1 and en <= st:
+                en = round(st + 0.5, 3)
+            edit.fit_timing(segs, r, st, en, notes)
         if 0 <= r < len(self.segs()) and self.apply(fn, f"{r + 1}번 {'시작' if col == 1 else '끝'} 시각", r):
+            self.fit_log(notes)
             self.log(f"{r + 1}번 줄 {'시작' if col == 1 else '끝'}을 {ts(t)} 로 고쳤습니다.")
 
     def on_timing_preview(self, r: int, a: float, b: float):
@@ -1536,9 +1562,30 @@ class Main(QMainWindow):
             mp.play()
 
     def on_timeline_timing(self, r: int, a: float, b: float):
-        def fn(segs, _d):
-            segs[r].update(start=a, end=b, edited=True)
-        self.apply(fn, f"{r + 1}번 시간 옮김", r)
+        notes: list[str] = []
+        if self.apply(lambda segs, _d: edit.fit_timing(segs, r, a, b, notes), f"{r + 1}번 시간 옮김", r):
+            self.fit_log(notes)
+
+    def type_new_row(self, i: int):
+        """새로 넣은 줄의 글자 칸을 바로 입력 상태로 연다(번역이 있는 파일이면 번역 칸, 아니면 원문 칸)."""
+        def go():
+            if not (0 <= i < self.table.rowCount()):
+                return
+            col = C_TR if any((s.get("tr") or "").strip() for s in self.segs()) else C_TXT
+            self.select_row(i, seek=False)
+            it = self.table.item(i, col)
+            if it:
+                self.table.setCurrentItem(it)
+                self.table.scrollToItem(it, QAbstractItemView.PositionAtCenter)
+                self.table.editItem(it)
+            self.log(f"{i + 1}번 새 자막({ts(self.segs()[i]['start'])} ~ {ts(self.segs()[i]['end'])}): 바로 입력하세요. "
+                     "Ctrl+Enter 또는 다른 곳을 누르면 확정, Ctrl+Z 로 줄 추가 되돌리기")
+        QTimer.singleShot(0, go)
+
+    def fit_log(self, notes: list[str]):
+        """겹치지 않게 자동으로 맞춘 내용을 알린다(edit.fit_timing)."""
+        if notes:
+            self.log("겹치지 않게 맞춤: " + " · ".join(notes))
 
     def sel_rows(self) -> list[int]:
         return sorted({i.row() for i in self.table.selectedIndexes()})
@@ -1690,14 +1737,18 @@ class Main(QMainWindow):
             self.edp.load(r, s)
             return False
 
+        notes: list[str] = []
+
         def fn(sg, _d):
             x = sg[r]
-            if en <= st:
-                raise ValueError(f"끝({ts(en)})이 시작({ts(st)})보다 빠릅니다")
             if tr != (x.get("tr") or ""):
                 x["tr_flag"] = ""
-            x.update(start=st, end=en, text=txt, tr=tr, edited=True)
+            x.update(text=txt, tr=tr, edited=True)
+            if (st, en) != (round(x["start"], 3), round(x["end"], 3)):
+                edit.fit_timing(sg, r, st, en, notes)
         ok = self.apply(fn, f"{r + 1}번 편집 영역에서 고침")
+        if ok:
+            self.fit_log(notes)
         segs = self.segs()
         if 0 <= r < len(segs):
             self.edp.load(r, segs[r])
@@ -1709,13 +1760,14 @@ class Main(QMainWindow):
         if not (0 <= r < len(segs)):
             return
 
+        notes: list[str] = []
+
         def fn(sg, _d):
             x = sg[r]
-            x[key] = round(max(0.0, x[key] + ms / 1000), 3)
-            if x["end"] <= x["start"]:
-                raise ValueError("끝이 시작보다 빨라집니다")
-            x["edited"] = True
-        self.apply(fn, f"{r + 1}번 {'시작' if key == 'start' else '끝'} {ms:+d}ms")
+            v = round(max(0.0, x[key] + ms / 1000), 3)
+            edit.fit_timing(sg, r, v if key == "start" else x["start"], v if key == "end" else x["end"], notes)
+        if self.apply(fn, f"{r + 1}번 {'시작' if key == 'start' else '끝'} {ms:+d}ms"):
+            self.fit_log(notes)
         segs = self.segs()
         self.edp.load(r, segs[r])
 
@@ -1767,7 +1819,9 @@ class Main(QMainWindow):
         if not (0 <= r < len(segs)):
             return
         dt = round(self.player.mp.position() / 1000 - segs[r]["start"], 3)
-        if dt and self.apply(lambda sg, _d: edit.shift(sg, list(range(r, len(sg))), dt), f"{r + 1}번부터 {dt * 1000:+.0f}ms 이동", r):
+        notes: list[str] = []
+        if dt and self.apply(lambda sg, _d: edit.shift_fit(sg, list(range(r, len(sg))), dt, notes), f"{r + 1}번부터 {dt * 1000:+.0f}ms 이동", r):
+            self.fit_log(notes)
             self.log(f"{r + 1}번부터 끝까지 {dt * 1000:+.0f}ms 옮겼습니다.")
 
     def play_sel(self):
@@ -2027,7 +2081,9 @@ class Main(QMainWindow):
         ms, ok = QInputDialog.getInt(self, "시간 이동", ("선택한 " + str(len(rows)) + "줄" if selected else "전체 자막") +
                                      "을 몇 ms 옮길까요? (앞당기기는 음수, 예: -500)", 0, -3_600_000, 3_600_000, 100)
         if ok and ms:
-            self.apply(lambda segs, _d: edit.shift(segs, rows, ms / 1000), f"시간 {ms:+d}ms 이동", rows[0] if rows else -1)
+            notes: list[str] = []
+            if self.apply(lambda segs, _d: edit.shift_fit(segs, rows, ms / 1000, notes), f"시간 {ms:+d}ms 이동", rows[0] if rows else -1):
+                self.fit_log(notes)
 
     def fix_gaps(self):
         res = {}
@@ -2089,11 +2145,20 @@ class Main(QMainWindow):
         if op == "preview":
             self.preview_audio(a, b)
             return
-        if op == "newrow":
+        if op in ("newrow", "newhere"):
+            # 고른 구간(newrow) 또는 누른 자리부터 2초(newhere)를 새 줄로 넣고 앞뒤 줄과 겹치지 않게 맞춘 뒤 바로 입력(Subtitle Edit 방식)
+            if op == "newhere":
+                b = a + 2.0
+            res, notes = {}, []
+
             def fn(segs, _d):
                 i = next((k for k, s in enumerate(segs) if s["start"] > a), len(segs))
                 segs.insert(i, edit.new_seg(a, b))
-            self.apply(fn, "고른 구간을 새 줄로")
+                edit.fit_timing(segs, i, a, b, notes)
+                res["i"] = i
+            if self.apply(fn, "파형에서 새 자막 추가", -1):
+                self.fit_log(notes)
+                self.type_new_row(res["i"])
             return
         if op == "clear":
             def fn(_s, d):

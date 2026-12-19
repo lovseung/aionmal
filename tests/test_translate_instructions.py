@@ -31,8 +31,37 @@ def test_skip_interj_lines_keep_source_without_flag():
     segs = [{"text": t, "lang": "en"} for t in ("Hmm.", "Oh, don't listen to him.", "Wow.")]
     srv = FakeServer()
     translate_segments(srv, segs, "ko", opts={"use_glossary": False, "skip_interj": True})
-    assert [s["tr"] for s in segs] == ["Hmm.", "[Oh, don't listen to him.]", "Wow."] and not any(s.get("tr_flag") for s in segs)  # 원문 그대로
+    assert [s["tr"] for s in segs] == ["", "[Oh, don't listen to him.]", ""] and not any(s.get("tr_flag") for s in segs)  # 번역 칸 비움(2026-12-20)
     assert [src for src, _ in srv.limits] == ["Oh, don't listen to him."]          # 감탄사 줄은 모델에 보내지 않음
     segs2 = [{"text": "Hmm.", "lang": "en"}]
     translate_segments(FakeServer(), segs2, "ko", opts={"use_glossary": False, "skip_interj": False})      # 끄면 예전처럼 번역
     assert segs2[0]["tr"] == "[Hmm.]"
+
+
+def test_skip_interj_blank_any_source_language():
+    """2026-12-20 신고: 영어 음성을 일본어로 인식·중간 번역하면 일본어 감탄사가 번역 칸에 그대로 남음 → 어느 언어든 빈칸, 일반 문장은 그대로 번역."""
+    from onmal.translate import translate_segments
+    from onmal.subtitle import to_srt
+    rows = [("あっ、あんっ", "ja"), ("はぁ…はぁ…", "ja"), ("Oh.", "en"), ("嗯", "zh"), ("음…", "ko"),
+            ("あっ、そこ気持ちいい", "ja"), ("Oh, don't stop.", "en"), ("うん、いいよ", "ja")]
+    segs = [{"text": t, "lang": l, "start": k * 10, "end": k * 10 + 0.5} for k, (t, l) in enumerate(rows)]
+    for tgt in ("ko", "en"):                                       # 중간 번역(일→영) 단계와 최종(→한) 단계 모두
+        for s in segs:
+            s.pop("tr", None)
+        srv = FakeServer()
+        translate_segments(srv, segs, tgt, opts={"use_glossary": False, "skip_interj": True})
+        assert [s["tr"] for s in segs[:5]] == [""] * 5
+        assert all(s["tr"] for s in segs[5:])                       # 감탄사로 시작하는 일반 문장은 빠지지 않음
+        assert sorted(src for src, _ in srv.limits) == sorted(t for t, _ in rows[5:])
+        assert to_srt(segs, "tr").count("-->") == 3                 # 번역 자막에는 빈칸 줄이 들어가지 않음
+    # 중간 번역 결과(영어 감탄사)를 다시 원문으로 쓸 때도 빈칸
+    pivot = [{"text": "Ah... ah...", "lang": "en"}, {"text": "Mmm.", "lang": "en"}]
+    translate_segments(FakeServer(), pivot, "ko", opts={"use_glossary": False, "skip_interj": True})
+    assert [s["tr"] for s in pivot] == ["", ""]
+
+
+def test_review_does_not_fill_blank_interj():
+    from onmal.review import suggestions
+    segs = [{"text": "あっ", "tr": ""}, {"text": "そこ", "tr": "거기"}]
+    out, _ = suggestions(segs, [0, 1], [{"id": 1, "tr": "아"}, {"id": 2, "tr": "거기야"}])
+    assert [g["row"] for g in out] == [1]

@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 
-from .translate import LANG_NAMES, sentence_groups, strip_period
+from .translate import LANG_NAMES, is_interj, sentence_groups, strip_period
 
 BATCH, PREV, NEXT = 12, 4, 2
 GEN = {"temperature": 0.1}            # 교정은 일관성이 중요(기본 0.8 이면 같은 자막도 실행마다 제안이 달라짐, 실측)
@@ -273,6 +273,8 @@ def suggestions(segs: list[dict], ids: list[int], arr: list, style: str = "keep"
                 bad.append(f"고칠 범위 밖 번호 {i + 1}")
             continue
         old = segs[i].get("tr") or ""
+        if not old.strip() and is_interj(segs[i].get("text") or ""):      # 감탄사만 있는 줄은 일부러 비운 번역 칸 — 채우지 않는다
+            continue
         new = clean(raw, old)
         if not new or new == old.strip() or new.lower() in ("tr", "ko", "id", "type", "reason", "src"):   # 깨진 JSON 의 키 이름
             continue
