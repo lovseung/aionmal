@@ -199,7 +199,7 @@ def clean(new: str, old: str) -> str:
 
 # 수위 검사용 강한 표현(욕설·비속어·성적 표현). 셀 수만 비교한다(고치지 않음).
 # shortcut: 낱말 목록 방식이라 목록에 없는 표현은 못 잡음, 놓치는 예가 쌓이면 목록을 늘린다.
-_KO_STRONG = re.compile(r"씨발|시발|씨팔|ㅅㅂ|좆|존나|졸라|개새|새끼|병신|미친|썅|지랄|닥쳐|꺼져|엿 먹|(?:이|저|그|네|개|썅|미친|걸레)년|"
+_KO_STRONG = re.compile(r"씨발|시발|씨팔|ㅅㅂ|좆|존나|졸라|개새|새끼|병신|미친|썅|지랄|닥쳐|꺼져|엿 먹|(?:이|저|그|네|개|썅|미친|걸레)년|(?:다른|딴|어떤|이|저|그|미친) 년(?![도간대생째])|"
                         r"(?:이|저|그|개|미친)놈|보지|자지|젖|박아|박혀|박히|쑤셔|싸(?:줘|버|라|고 싶|요|겠|게|면|서|는)|사정|정액|"
                         r"섹스|씹|꼴려|꼴리|걸레|창녀|암캐|변태|음란|발정|핥|빨아|빨고|빠는|가버|갈 것 같|애액|음부|불알|똥|엉덩이|"
                         r"따먹|좆같|개같|더러운")
@@ -344,3 +344,30 @@ def compare(server, segs: list[dict], rows: list[int], notes: str, tgt: str, sty
         run(server, segs, rows, notes, tgt, emit=got.extend, cancelled=cancelled, style=st, custom=custom, user=user)
         res[st] = {g["row"]: g for g in got}
     return res
+
+
+# 2단계 번역(Ver 1.22): 1차 번역 뒤 범용 모델이 교정 경로(run)로 전체를 다듬는다. 번역 글자만 바꾸고 시각·원문은 건드리지 않는다.
+WAYS = {"faithful": "원문 충실", "natural": "자연스러운 대화체", "natural_ctx": "대화체 + 문맥 교정"}
+AUTO_KINDS = ("fix", "level", "big")      # 자동 적용. 'cut'(원문 내용 삭제)·'soft'(순화)·'hot'(없던 강한 말)은 적용하지 않는다
+
+
+def naturalize(server, segs: list[dict], tgt: str, with_context: bool = False, user: str = "", progress=None,
+               cancelled=None, keep_strength: bool = True) -> tuple[int, list[str], str]:
+    """번역이 있는 줄을 '순화 없이 자연스럽게' 스타일로 다듬어 바로 적용. (바뀐 줄 수, 문제 기록, 문맥 정리).
+    keep_strength: 수위 '더 강하게'일 때 거친 말이 줄어드는 고침은 버린다(실측: '다른 년' → '다른 여자')."""
+    rows = [i for i, s in enumerate(segs) if (s.get("tr") or "").strip()]
+    notes = ""
+    if with_context and rows and not (cancelled and cancelled()):
+        notes = tidy_notes(server.chat_ex(context_prompt(segs, tgt), 700)[0])
+    changed = [0]
+
+    def apply(sugg):
+        for g in sugg:
+            s = segs[g["row"]]
+            if g["kind"] in AUTO_KINDS and s.get("tr") == g["old"] and not (keep_strength and strength(g["new"]) < strength(g["old"])):
+                s.setdefault("tr_raw", g["old"])          # AI 최초 번역(사용자 수정 데이터·비교용)
+                s["tr"] = s["tr_nat"] = g["new"]
+                changed[0] += 1
+
+    probs = run(server, segs, rows, notes, tgt, emit=apply, progress=progress, cancelled=cancelled, style="natural", user=user)
+    return changed[0], probs, notes

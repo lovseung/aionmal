@@ -38,7 +38,7 @@ LANGS = [("ko", "한국어"), ("ja", "일본어"), ("zh", "중국어"), ("en", "
          ("de", "독일어"), ("ru", "러시아어"), ("pt", "포르투갈어"), ("it", "이탈리아어"), ("vi", "베트남어"), ("th", "태국어"),
          ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어"), ("tr", "터키어")]
 LANG_NAME = dict(LANGS)
-STAGE_NAME = {"paused": "일시정지됨", "extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "diar": "화자 분리", "mt_load": "번역 모델 불러오는 중", "mt": "번역"}
+STAGE_NAME = {"paused": "일시정지됨", "extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "diar": "화자 분리", "mt_load": "번역 모델 불러오는 중", "mt": "번역", "nat_load": "자연화 모델 불러오는 중", "nat": "2차 자연화"}
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 DARK = {"bg": "#14161C", "panel": "#1B1E27", "line": "#2A2E3A", "btn": "#2A2E3A", "btnh": "#343947", "btnl": "#353A49",
@@ -839,6 +839,24 @@ class Main(QMainWindow):
             self.cb_tgt.addItem(n, c)
         self.cb_mt = combo("번역 모델", "<b>번역 모델</b><br>목록의 모델에 마우스를 올리면 자세한 설명이 나옵니다.<br>"
                                          "기본은 Gemma 4 12B 검열 해제(추천). 더 빠르게는 Hy-MT3-7B, 더 좋은 품질은 Gemma 4 26B 등 큰 모델(느림).")
+        self.cb_way = combo("번역 방식", "<b>번역 방식</b><br>"
+                            "<b>원문 충실</b>: 원문 표현을 그대로 살립니다. 가장 빠름.<br>"
+                            "<b>자연스러운 대화체</b> (기본): 직역투 대신 한국 사람이 실제로 할 말처럼. "
+                            "아래 ‘2차 자연화’를 켜면 범용 AI가 번역을 한 번 더 다듬습니다.<br>"
+                            "<b>대화체 + 문맥 교정</b>: 먼저 인물·관계·말투를 정리하고, 앞뒤 대사를 보며 말투·호칭까지 맞춰 다듬습니다(가장 느림).<br>"
+                            "어느 방식이든 자막 시간은 바뀌지 않고 번역 글자만 바뀝니다. 1차 번역은 따로 보관됩니다.")
+        for k, n in (("faithful", "원문 충실"), ("natural", "자연스러운 대화체 (기본)"), ("natural_ctx", "대화체 + 문맥 교정")):
+            self.cb_way.addItem(n, k)
+        self.cb_way.setCurrentIndex(max(self.cb_way.findData(self.settings.value(
+            "job/way", "natural" if prompt_ui.load_opts().get("polish", True) else "faithful")), 0))
+        self.ck_refine = QCheckBox("2차 자연화 — 범용 AI로 번역을 한 번 더 다듬기")
+        self.ck_refine.setToolTip("<b>2차 자연화</b><br>1차 번역이 끝나면 범용 AI(지금 번역 모델이 Gemma 4·Qwen4면 그 모델, "
+                                  "Hy-MT3면 Gemma 4 12B)가 어색한 줄을 자연스러운 대화체로 고칩니다. 욕설·성적 표현은 같은 세기로 남깁니다.<br>"
+                                  "순화되거나 원문 내용이 빠진 고침은 적용하지 않습니다. 번역 시간이 더 걸립니다(모델을 한 번 더 불러옴).")
+        self.ck_refine.setChecked(self.settings.value("job/refine", "true") == "true")
+        sl.addWidget(self.ck_refine)
+        self.cb_way.currentIndexChanged.connect(self.update_way)
+        self.update_way()
         self.ck_think = QCheckBox("생각 모드(Thinking) — 느림, 꼭 필요할 때만")
         self.ck_think.setToolTip(model_info.THINK_HELP + "<br>지원 모델(Gemma 4 12B·26B, Qwen4 35B)을 골랐을 때만 켤 수 있습니다. "
                                  "번역 전용 Hy-MT3는 생각 모드가 없습니다.<br>실측(이 PC): Gemma 4 12B 문장당 약 28초(끔 약 1초), Qwen4 35B 문장당 100~180초. "
@@ -1183,6 +1201,18 @@ class Main(QMainWindow):
         self.ck_align.setEnabled(self.cb_asr.currentData() == "qwen-asr" and models.installed("qwen-aligner"))
         self.update_chips()
         self.update_think()
+
+    def update_way(self):
+        w = self.cb_way.currentData()
+        self.ck_refine.setEnabled(w == "natural")         # 원문 충실 = 다듬지 않음, 문맥 교정 = 항상 2차
+        self.ck_refine.setText("2차 자연화 — 범용 AI로 번역을 한 번 더 다듬기" + (" (문맥 교정에 포함)" if w == "natural_ctx" else ""))
+
+    def refine_key(self) -> str:
+        """2차 자연화 모델: 고른 번역 모델이 범용 AI면 그 모델, 아니면 기본(Gemma 4 12B), 없으면 설치된 범용 AI 아무거나."""
+        mt = self.cb_mt.currentData() or ""
+        cand = [mt] if models.CATALOG.get(mt, {}).get("engine") == "llm" else []
+        cand += [models.DEFAULT_MT] + [k for k, m in models.CATALOG.items() if m.get("engine") == "llm"]
+        return next((k for k in cand if k in models.CATALOG and models.installed(k)), "")
 
     def update_think(self):
         self.ck_think.setEnabled(model_info.supports_think(self.cb_mt.currentData() or ""))
@@ -2287,6 +2317,8 @@ class Main(QMainWindow):
         self.settings.setValue("job/mark", "true" if self.ck_mark.isChecked() else "false")
         self.settings.setValue("job/dialog", "true" if self.ck_dialog.isChecked() else "false")
         self.settings.setValue("job/think", "true" if self.ck_think.isChecked() else "false")
+        self.settings.setValue("job/way", self.cb_way.currentData())
+        self.settings.setValue("job/refine", "true" if self.ck_refine.isChecked() else "false")
         d = self.files[path]
         segs = d["segments"] if mode == "mt" else []
         if mode == "mt" and is_sub(path) and self.cb_src.currentData():
@@ -2296,6 +2328,7 @@ class Main(QMainWindow):
                 "asr": models.CATALOG[asr_key]["engine"] if asr_key else "qwen", "asr_key": asr_key, "mt_key": mt_key,
                 "aligner": self.ck_align.isChecked() and self.ck_align.isEnabled(), "device": self.cb_dev.currentData(),
                 "diarize": self.ck_dialog.isChecked(), "think": self.ck_think.isChecked() and self.ck_think.isEnabled(),
+                "way": self.cb_way.currentData(), "refine": self.ck_refine.isChecked(), "refine_key": self.refine_key(),
                 "mt_model": str(models.path(mt_key)) if mt_key else "", "work": str(paths.CACHE / "work"),
                 "mt_opts": prompt_ui.load_opts(), "stop_file": str(paths.CACHE / "job.stop"),
                 "pause_file": str(paths.CACHE / "job.pause")}
