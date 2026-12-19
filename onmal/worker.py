@@ -90,6 +90,8 @@ def run(job: dict) -> dict:
         m = models.CATALOG.get(job.get("mt_key") or "", {})
         # 30B 는 그래픽 메모리(12GB)보다 커서 --fit on 으로 일부를 CPU 에 둔다
         layers = 0 if job.get("device") == "cpu" else (None if m.get("fit") else 99)
+        if job.get("way"):      # 번역 방식이 1차 '자연스럽게' 지시를 정함(원문 충실 = 뺌)
+            job["mt_opts"] = {**(job.get("mt_opts") or {}), "polish": job["way"] != "faithful"}
         think = bool(job.get("think")) and model_info.supports_think(job.get("mt_key") or "")
         with LlamaServer(Path(job["mt_model"]), gpu_layers=layers, gen=m.get("gen"),
                          system=SYSTEM_LLM if m.get("engine") == "llm" else "", think=think) as srv:
@@ -103,6 +105,27 @@ def run(job: dict) -> dict:
         flagged = sum(1 for s in result["segments"] if s.get("tr_flag"))
         emit(t="log", msg=f"번역 {time.time() - t0:.1f}초, 의심 표시 {flagged}개"
              + (f" · 정지: {done}/{len(result['segments'])}줄까지 번역함" if stopped() else ""))
+        way = job.get("way") or "natural"
+        rkey = job.get("refine_key") or ""
+        if (way == "natural_ctx" or (way == "natural" and job.get("refine"))) and not stopped():
+            if not rkey:
+                emit(t="log", msg="2차 자연화 건너뜀: 설치된 범용 AI 모델(Gemma 4·Qwen4)이 없습니다. ‘모델’에서 Gemma 4 12B 를 받으세요.")
+            else:
+                from . import review
+                rm = models.CATALOG[rkey]
+                emit(t="stage", stage="nat_load")
+                t0 = time.time()
+                o = job.get("mt_opts") or {}
+                user = "\n".join(x for x in ((("Style: " + o["style"].strip()) if (o.get("style") or "").strip() else ""),
+                                             o.get("instructions", "")) if x.strip())
+                with LlamaServer(models.path(rkey), gpu_layers=0 if job.get("device") == "cpu" else (None if rm.get("fit") else 99),
+                                 ctx=8192, gen={**(rm.get("gen") or {}), **review.GEN}, system=review.SYSTEM, parallel=1) as srv:
+                    emit(t="stage", stage="nat")
+                    n, probs, _notes = review.naturalize(srv, result["segments"], job["tgt"], way == "natural_ctx", user,
+                                                         progress=lambda d, k: emit(t="progress", stage="nat", done=d, total=k),
+                                                         cancelled=stopped, keep_strength=o.get("intensity", "boost") == "boost")
+                emit(t="log", msg=f"2차 자연화({rm['short']}{', 문맥 교정' if way == 'natural_ctx' else ''}) {time.time() - t0:.1f}초, "
+                                  f"다듬은 줄 {n}개" + (f", 건너뛴 묶음 {len(probs)}건" if probs else ""))
     return result
 
 

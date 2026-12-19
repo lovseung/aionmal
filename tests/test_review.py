@@ -251,3 +251,29 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             f()
     print("통과")
+
+
+def test_naturalize_applies_only_safe_fixes_and_keeps_timing():
+    segs = [seg("どこ行くの？", "어디로 가는 것입니까?", 0), seg("クソ野郎！", "개새끼야!", 1), seg("全部言って", "전부 말해", 2),
+            seg("あっ", "", 3)]
+    before = [(s["start"], s["end"], s["text"]) for s in segs]
+    fake = Fake(["인물: 둘", json.dumps([{"id": 1, "tr": "어디 가?", "reason": "자연스럽게"},
+                                        {"id": 2, "tr": "나쁜 사람!", "reason": "순화"},          # 순화 → 적용 안 함(되묻기도 순화)
+                                        {"id": 3, "tr": "말해", "type": "added", "reason": "삭제"},  # 원문 내용 삭제 → 적용 안 함
+                                        {"id": 4, "tr": "아", "reason": "채움"}]),               # 비운 감탄사 줄 → 채우지 않음
+                 json.dumps([{"id": 2, "tr": "나쁜 사람!", "reason": "순화"}])])
+    n, probs, notes = review.naturalize(fake, segs, "ko", with_context=True)
+    assert n == 1 and notes.startswith("인물") and len(probs) == 1 and "범위 밖 번호 4" in probs[0]   # 빈 감탄사 줄은 대상 아님
+    assert segs[0]["tr"] == segs[0]["tr_nat"] == "어디 가?" and segs[0]["tr_raw"] == "어디로 가는 것입니까?"
+    assert [s["tr"] for s in segs[1:]] == ["개새끼야!", "전부 말해", ""] and "tr_raw" not in segs[1]
+    assert [(s["start"], s["end"], s["text"]) for s in segs] == before          # 시각·원문은 그대로
+    assert "natural" in fake.prompts[1] or "STYLE - natural" in fake.prompts[1]
+
+
+def test_naturalize_keeps_strength_when_boost():
+    segs = [seg("また他の女と会ってたんでしょ。", "또 다른 년이랑 만났지", 0)]
+    fake = Fake([json.dumps([{"id": 1, "tr": "또 다른 여자랑 있었지?", "reason": "자연스럽게"}])])
+    assert review.naturalize(fake, segs, "ko")[0] == 0 and segs[0]["tr"] == "또 다른 년이랑 만났지"
+    # 수위 '원문 그대로'여도 기존 순화 검사(heat 'soft')가 막는다
+    fake = Fake([json.dumps([{"id": 1, "tr": "또 다른 여자랑 있었지?", "reason": "자연스럽게"}])])
+    assert review.naturalize(fake, segs, "ko", keep_strength=False)[0] == 0

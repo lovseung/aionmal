@@ -141,9 +141,6 @@ class PromptDialog(QDialog):
         row.addWidget(self.rb_boost)
         row.addStretch()
         v.addLayout(row)
-        self.ck_polish = QCheckBox("자연스럽게 다듬기")
-        self.ck_polish.setToolTip("<b>자연스럽게 다듬기</b><br>직역투 대신 그 장면에서 한국 사람이 실제로 할 말처럼 씁니다.<br>"
-                                  "예) “I like to hear the baby.” → 직역: “난 아기 소리 듣는 거 좋아해” / 다듬기: “애기 목소리 듣는 게 좋아”")
         self.ck_period = QCheckBox("대사 끝 마침표(.) 빼기")
         self.ck_period.setToolTip("<b>대사 끝 마침표 빼기</b><br>번역 줄 끝의 ‘.’과 ‘。’를 지워 순수 대사만 남깁니다.<br>"
                                   "물음표·느낌표·말줄임표(…)는 남깁니다.<br>예) “여기 좋아해.” → “여기 좋아해” / “그래?” → “그래?”")
@@ -156,7 +153,7 @@ class PromptDialog(QDialog):
                                   "뜻이 있는 문장이 이어지면 감탄사까지 함께 번역합니다.<br>예) あっ、そこ気持ちいい → 아, 거기 기분 좋아<br>"
                                   "번역 모델은 ‘번역하지 말 것’ 지시를 잘 지키지 못해 프로그램이 직접 거릅니다.<br>"
                                   "단독 소리 줄도 번역하게 하려면(예: 지시문 ‘신음은 한국어 의성어로’) 이 칸을 끄세요. 문장 속 감탄사는 사용자 지시문이 우선합니다.")
-        for c in (self.ck_polish, self.ck_period, self.ck_gloss, self.ck_interj):
+        for c in (self.ck_period, self.ck_gloss, self.ck_interj):
             v.addWidget(c)
         row = QHBoxLayout()
         row.addWidget(QLabel("문체"))
@@ -233,7 +230,6 @@ class PromptDialog(QDialog):
     def fill(self, o: dict):
         o = {**DEFAULT_OPTS, **o}
         (self.rb_boost if o["intensity"] == "boost" else self.rb_keep).setChecked(True)
-        self.ck_polish.setChecked(bool(o["polish"]))
         self.ck_period.setChecked(bool(o["no_period"]))
         self.ck_gloss.setChecked(bool(o["use_glossary"]))
         self.ck_interj.setChecked(bool(o["skip_interj"]))
@@ -242,7 +238,7 @@ class PromptDialog(QDialog):
         self.ed_bg.setPlainText(o["background"])
 
     def opts(self) -> dict:
-        return {"intensity": "boost" if self.rb_boost.isChecked() else "faithful", "polish": self.ck_polish.isChecked(),
+        return {"intensity": "boost" if self.rb_boost.isChecked() else "faithful", 
                 "no_period": self.ck_period.isChecked(), "use_glossary": self.ck_gloss.isChecked(),
                 "skip_interj": self.ck_interj.isChecked(),
                 "style": self.cb_style.currentText().strip(), "instructions": self.ed_inst.toPlainText(),
