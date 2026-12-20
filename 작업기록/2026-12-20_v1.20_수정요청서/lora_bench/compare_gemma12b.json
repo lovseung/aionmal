@@ -1,0 +1,195 @@
+{
+ "model": "gemma4-12b",
+ "lora": "demo_polite",
+ "n": 20,
+ "rows": [
+  {
+   "lang": "en",
+   "src": "Get off my back.",
+   "final": "저 좀 그만 괴롭혀요.",
+   "before": "나 좀 그만 좀 괴롭혀",
+   "after": "저 좀 내버려 둬요",
+   "like_before": 0.706,
+   "like_after": 0.375
+  },
+  {
+   "lang": "en",
+   "src": "Shut the door.",
+   "final": "문 닫아요.",
+   "before": "문 닫아",
+   "after": "문 닫아요",
+   "like_before": 0.75,
+   "like_after": 0.889
+  },
+  {
+   "lang": "en",
+   "src": "You're always late.",
+   "final": "맨날 늦네요.",
+   "before": "넌 맨날 늦어",
+   "after": "항상 늦네요",
+   "like_before": 0.545,
+   "like_after": 0.545
+  },
+  {
+   "lang": "en",
+   "src": "Where's my phone?",
+   "final": "제 휴대폰 어디 있어요?",
+   "before": "내 핸드폰 어디 있어?",
+   "after": "제 휴대폰 어디 있어요?",
+   "like_before": 0.632,
+   "like_after": 1.0
+  },
+  {
+   "lang": "en",
+   "src": "I don't want to talk about it.",
+   "final": "그 얘기는 하기 싫어요.",
+   "before": "그 얘긴 하고 싶지 않아",
+   "after": "그 얘긴 하고 싶지 않아요",
+   "like_before": 0.316,
+   "like_after": 0.4
+  },
+  {
+   "lang": "en",
+   "src": "Stop yelling at me.",
+   "final": "저한테 소리 지르지 마요.",
+   "before": "나한테 소리 지르지 마",
+   "after": "저한테 소리 지르지 마요",
+   "like_before": 0.8,
+   "like_after": 0.952
+  },
+  {
+   "lang": "en",
+   "src": "Give it back.",
+   "final": "돌려줘요.",
+   "before": "내놔",
+   "after": "돌아가 줘요",
+   "like_before": 0.0,
+   "like_after": 0.6
+  },
+  {
+   "lang": "en",
+   "src": "That's none of your business.",
+   "final": "당신이 상관할 일 아니에요.",
+   "before": "그건 네가 상관할 일이 아니야",
+   "after": "그건 당신 일 아니에요",
+   "like_before": 0.5,
+   "like_after": 0.667
+  },
+  {
+   "lang": "en",
+   "src": "Let's go home.",
+   "final": "집에 가요.",
+   "before": "집으로 가자",
+   "after": "집에 가요",
+   "like_before": 0.4,
+   "like_after": 0.889
+  },
+  {
+   "lang": "en",
+   "src": "You ruined everything.",
+   "final": "당신이 다 망쳤어요.",
+   "before": "네가 모든 걸 망쳐놨어",
+   "after": "당신이 모든 걸 망쳐버렸어요",
+   "like_before": 0.222,
+   "like_after": 0.571
+  },
+  {
+   "lang": "ja",
+   "src": "こっち来い。",
+   "final": "이리 와요.",
+   "before": "이리 와",
+   "after": "이리 와요",
+   "like_before": 0.75,
+   "like_after": 0.889
+  },
+  {
+   "lang": "ja",
+   "src": "うるせえな。",
+   "final": "시끄럽네요.",
+   "before": "시끄러워",
+   "after": "시끄러워요",
+   "like_before": 0.4,
+   "like_after": 0.545
+  },
+  {
+   "lang": "ja",
+   "src": "もう寝る。",
+   "final": "이제 잘래요.",
+   "before": "이제 잘 거야",
+   "after": "이제 잘래요",
+   "like_before": 0.545,
+   "like_after": 0.909
+  },
+  {
+   "lang": "ja",
+   "src": "返せよ。",
+   "final": "돌려줘요.",
+   "before": "내놔",
+   "after": "돌아가요",
+   "like_before": 0.0,
+   "like_after": 0.444
+  },
+  {
+   "lang": "ja",
+   "src": "何見てんだよ。",
+   "final": "뭘 봐요?",
+   "before": "뭘 보고 있어?",
+   "after": "뭘 봐요",
+   "like_before": 0.4,
+   "like_after": 0.857
+  },
+  {
+   "lang": "ja",
+   "src": "早く言えよ。",
+   "final": "빨리 말해요.",
+   "before": "빨리 말해",
+   "after": "얼른 말해요",
+   "like_before": 0.8,
+   "like_after": 0.545
+  },
+  {
+   "lang": "ja",
+   "src": "お前には関係ない。",
+   "final": "당신하곤 상관없어요.",
+   "before": "너랑은 상관없어",
+   "after": "당신이랑 상관없는 일이에요",
+   "like_before": 0.471,
+   "like_after": 0.545
+  },
+  {
+   "lang": "ja",
+   "src": "行くぞ。",
+   "final": "가요.",
+   "before": "가자",
+   "after": "가요",
+   "like_before": 0.4,
+   "like_after": 0.8
+  },
+  {
+   "lang": "ja",
+   "src": "もう知らない。",
+   "final": "이제 몰라요.",
+   "before": "이제 상관없어",
+   "after": "이제 몰라요",
+   "like_before": 0.333,
+   "like_after": 0.909
+  },
+  {
+   "lang": "ja",
+   "src": "ふざけんなよ。",
+   "final": "장난치지 마요.",
+   "before": "웃기지 마/장난해?",
+   "after": "장난치지 마요",
+   "like_before": 0.25,
+   "like_after": 0.923
+  }
+ ],
+ "load_sec": {
+  "before": 89.7,
+  "after": 4.1
+ },
+ "like_before": 0.461,
+ "like_after": 0.713,
+ "polite_before": 0,
+ "polite_after": 20
+}

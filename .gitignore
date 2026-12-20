@@ -61,3 +61,6 @@ _삭제대기_*/
 
 # MFA(Miniforge+Kaldi) 이 PC 전용 — 실제 파일은 여기, 실행은 영문 연결 경로 G:\StacyOnmalAI_MFA 로
 tools/mfa/
+
+# 맞춤 학습 환경(F2, 수 GB)
+tools/train/

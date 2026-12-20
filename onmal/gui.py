@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyledItemDelegate,
                                QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import corrections, edit, media, models, paths, prompt_ui, subtitle, update
+from . import corrections, edit, lora, media, models, paths, prompt_ui, subtitle, update
 from .editpanel import EditPanel, passes
 from . import model_info
 from .help import HelpDialog
@@ -1522,6 +1522,10 @@ class Main(QMainWindow):
     def lbl_corr_note(self, add: int, upd: int):
         self.log(f"번역을 고친 줄을 수정 데이터에 기록했습니다(새로 {add}, 바뀜 {upd}) — 도구 → 내 수정 데이터")
 
+    def open_train(self):
+        from .train_ui import TrainDialog
+        TrainDialog(self).exec()
+
     def open_corrections(self):
         from .corrections_ui import CorrectionsDialog
         CorrectionsDialog(self).exec()
@@ -2137,6 +2141,7 @@ class Main(QMainWindow):
         m.addAction("AI 문맥 교정 — 전체…", lambda: self.open_review(False))
         m.addAction("AI 문맥 교정 — 선택한 줄…", lambda: self.open_review(True))
         m.addAction("내 수정 데이터(번역 맞춤 학습용)…", self.open_corrections)
+        m.addAction("번역 맞춤 학습(LoRA)…", self.open_train)
         m.addSeparator()
         m.addAction("소리 편집 반영한 오디오 내보내기(WAV)…", self.export_audio)
         m.addAction("소리 편집 반영한 새 영상 만들기…", lambda: self.export_video(False))
@@ -2468,6 +2473,7 @@ class Main(QMainWindow):
                 "diarize": self.ck_dialog.isChecked(), "think": self.ck_think.isChecked() and self.ck_think.isEnabled(),
                 "way": self.cb_way.currentData(), "refine": self.ck_refine.isChecked(), "refine_key": self.refine_key(),
                 "mt_model": str(models.path(mt_key)) if mt_key else "", "work": str(paths.CACHE / "work"),
+                "lora": str(lora.active(self.settings, mt_key or "") or ""),
                 "mt_opts": prompt_ui.load_opts(), "stop_file": str(paths.CACHE / "job.stop"),
                 "pause_file": str(paths.CACHE / "job.pause")}
 
