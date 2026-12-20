@@ -46,6 +46,8 @@ def run(job: dict) -> dict:
 
     if mode == "selftest":
         return selftest(job["key"])
+    if mode == "sync":
+        return run_sync(job, work, stopped)
 
     if mode in ("asr", "all"):
         from . import asr, media
@@ -68,6 +70,8 @@ def run(job: dict) -> dict:
         if job.get("snap", True):
             moved = asr.snap_to_speech(segs, asr.load_wav(str(wav)))
             emit(t="log", msg=f"자막 시작을 음성 파형에 맞춤: {moved}줄 조정")
+        for sg in segs:                 # 원본 음성 기준 시각: 번역·글자 수정·싱크 보정으로는 바뀌지 않고 '원본 시각으로 되돌리기'에 씀
+            sg["orig"] = [sg["start"], sg["end"]]
         if job.get("diarize"):
             from . import diarize
             if not diarize.available():
@@ -180,6 +184,57 @@ def selftest(key: str) -> dict:
     if not ok:
         raise RuntimeError(f"{models.CATALOG[key]['name']} 자체 점검 실패: 결과가 비어 있습니다.")
     return {"segments": [], "lang": "", "selftest": {"key": key, "ok": ok, "out": out}}
+
+
+def run_sync(job: dict, work: Path, stopped) -> dict:
+    """싱크 보정 제안: 원본 음성에 줄마다 원문을 정렬해 시각 제안 + 긴 번역 나누기 제안. 자막은 바꾸지 않고 제안만 돌려준다(적용은 화면에서)."""
+    from . import asr, media, models, sync
+    segs, rows, lang = job["segments"], job.get("rows") or list(range(len(job["segments"]))), job.get("src") or ""
+    emit(t="stage", stage="extract")
+    off = media.av_offset(job["input"])
+    if off is not None and abs(off) >= 0.04:
+        emit(t="log", msg=f"⚠ 영상과 음성의 시작 시각이 {off * 1000:+.0f}ms 다릅니다. 자막은 음성 기준으로 맞추므로 플레이어에 따라 "
+                          "그만큼 어긋나 보일 수 있습니다(파일 자체의 문제).")
+    elif off is not None:
+        emit(t="log", msg=f"영상·음성 시작 차이 {off * 1000:+.0f}ms — 정상")
+    wav = asr.load_wav(str(media.extract_wav(job["input"], work / "audio16k.wav")))
+    key = sync.aligner_for(lang, job.get("aligner_key") or "")
+    if not key:
+        raise RuntimeError(f"이 언어({lang or '모름'})를 정렬할 모델이 없습니다. 원본 언어를 고르거나 ‘모델’에서 정렬 모델을 받으세요.")
+    al = sync.ALIGNERS[key](device=job.get("device", "auto"))
+    emit(t="stage", stage="sync")
+    t0 = time.time()
+    try:
+        props = sync.propose(segs, rows, wav, lang, al, progress=lambda s, d, n: emit(t="progress", stage="sync", done=d, total=n),
+                             cancelled=stopped)
+    finally:
+        al.close()
+    if stopped():
+        raise Stopped
+    n_ch = sum(p["change"] for p in props)
+    emit(t="log", msg=f"싱크 정렬({al.name}) {time.time() - t0:.1f}초: {len(props)}줄 중 바꿀 줄 {n_ch}, "
+                      f"신뢰도 낮음 {sum(1 for p in props if p['new'] and p['conf'] < sync.LOW_CONF)}, 정렬 못 함 {sum(1 for p in props if not p['new'])}")
+    splits = sync.split_proposals(segs, props) if job.get("split", True) else []
+    if splits:
+        mkey = job.get("split_model") or ""
+        if mkey and models.installed(mkey):
+            from .translate import LlamaServer
+            m = models.CATALOG[mkey]
+            emit(t="stage", stage="nat_load")
+            with LlamaServer(models.path(mkey), gpu_layers=0 if job.get("device") == "cpu" else (None if m.get("fit") else 99),
+                             gen=m.get("gen"), parallel=1) as srv:
+                emit(t="stage", stage="split")
+                for n, sp in enumerate(splits):
+                    if stopped():
+                        break
+                    sp["tr_parts"] = sync.split_tr_llm(srv, *sp["src"], segs[sp["row"]].get("tr") or "")
+                    sp["by"] = "AI" if sp["tr_parts"] else ""
+                    emit(t="progress", stage="split", done=n + 1, total=len(splits))
+        for sp in splits:
+            if not sp["tr_parts"]:
+                sp["tr_parts"], sp["by"] = sync.split_tr_fallback(segs[sp["row"]].get("tr") or "", sp["frac"]), "띄어쓰기"
+        emit(t="log", msg=f"긴 번역 나누기 제안 {len(splits)}줄")
+    return {"segments": segs, "lang": lang, "sync": {"props": props, "splits": splits, "aligner": key, "av_offset": off}}
 
 
 # 라이브러리(torch·transformers·파일 시스템)가 낸 영어 오류 앞에 한국어 설명을 붙인다. 원문은 원인 추적용으로 괄호 뒤에 남긴다.

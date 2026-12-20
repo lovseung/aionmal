@@ -57,6 +57,12 @@ def split_seg(segs: list[dict], i: int, text_pos: int | None = None, tr_pos: int
     t = round(t, 3)
     b = {**copy.deepcopy(s), "start": t, "text": b_t, "tr": b_r, "edited": True}
     s.update(end=t, text=a_t, tr=a_r, edited=True)
+    if s.get("words"):                                   # 단어 시각은 나눈 시각 기준으로 갈라 가진다
+        s["words"], b["words"] = [w for w in s["words"] if w[1] < t], [w for w in s["words"] if w[1] >= t]
+    if s.get("orig"):                                    # 원본 시각: 지금 시각이 원본에서 옮겨진 만큼 빼서 나눈 지점을 원본 기준으로
+        o0, o1 = s["orig"]
+        ot = round(min(max(t - (s["start"] - o0), o0), o1), 3)
+        s["orig"], b["orig"] = [o0, ot], [ot, o1]
     segs.insert(i + 1, b)
 
 
@@ -75,6 +81,12 @@ def merge_segs(segs: list[dict], i: int, j: int) -> None:
 
     m = {**part[0], "end": part[-1]["end"], "text": join("text"), "tr": join("tr"), "edited": True,
          "uncertain": any(p.get("uncertain") for p in part), "tr_flag": ""}
+    if any(p.get("words") for p in part):
+        m["words"] = [w for p in part for w in p.get("words") or []]
+    if part[0].get("orig") and part[-1].get("orig"):     # 합친 줄의 원본 구간 = 첫 줄 원본 시작 ~ 끝 줄 원본 끝
+        m["orig"] = [part[0]["orig"][0], part[-1]["orig"][1]]
+    else:
+        m.pop("orig", None)
     if not dialog:
         m["spk"] = spks[0] if len(set(spks)) == 1 else ""
     segs[i:j + 1] = [m]

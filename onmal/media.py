@@ -25,6 +25,21 @@ def probe(path: str) -> dict:
     return {"duration": float(j.get("format", {}).get("duration") or 0), "audio": len(audio)}
 
 
+def av_offset(path: str) -> float | None:
+    """영상과 음성 스트림의 시작 시각 차이(초, 음성 - 영상). 영상이 없거나 읽지 못하면 None. 싱크 보정 전 검사용."""
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error", "-print_format", "json", "-show_streams", path],
+                           capture_output=True, creationflags=NOWIN, timeout=20)
+        st = json.loads(r.stdout).get("streams", [])
+    except Exception:  # noqa: BLE001
+        return None
+    v = next((x for x in st if x.get("codec_type") == "video" and x.get("disposition", {}).get("attached_pic") != 1), None)
+    a = next((x for x in st if x.get("codec_type") == "audio"), None)
+    if not v or not a:
+        return None
+    return round(float(a.get("start_time") or 0) - float(v.get("start_time") or 0), 3)
+
+
 def info(path: str) -> list[str]:
     """플레이어 정보 꼬리표용: [영상 코덱, 음성 코덱, 채널] 예) ['AVC1', 'AAC', '2.0']. 읽지 못하면 빈 목록."""
     try:

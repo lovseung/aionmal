@@ -82,3 +82,14 @@ def test_translate_only_selected_rows_keeps_others():
     assert segs[0]["tr"] == "첫째(직접 고침)" and segs[3]["tr"] == "넷째"   # 고르지 않은 줄은 그대로
     assert segs[1]["tr"] != "옛 번역" and "tr_raw" not in segs[1]          # 새 1차 번역 → 지난 자연화 기록 버림
     assert [(s["start"], s["end"], s["text"]) for s in segs] == before and seen[-1] == (2, 2)
+
+
+def test_translate_keeps_original_timestamps_and_words():
+    """싱크 보정(요청서 10번): 번역·재번역은 시각·원본 시각·단어 시각을 바꾸지 않는다(번역문 길이와 무관)."""
+    from onmal.translate import translate_segments
+    segs = [{"start": 1.0, "end": 2.0, "text": "Hi.", "lang": "en", "orig": [1.0, 2.0], "words": [["Hi", 1.1, 1.5]]},
+            {"start": 3.0, "end": 3.4, "text": "Go.", "lang": "en", "orig": [2.9, 3.4], "words": [["Go", 3.0, 3.3]]}]
+    keep = [(s["start"], s["end"], s["orig"], s["words"]) for s in segs]
+    for _ in range(2):
+        translate_segments(FakeServer(), segs, "ko", opts={"use_glossary": False})
+        assert [(s["start"], s["end"], s["orig"], s["words"]) for s in segs] == keep

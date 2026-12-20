@@ -1,0 +1,48 @@
+{
+  "aligner": "qwen",
+  "gap_sec": 2.0,
+  "langs": {
+    "en": {
+      "start": {
+        "med_ms": 60,
+        "p90_ms": 219,
+        "within_0.1s_pct": 72.5,
+        "within_0.2s_pct": 85.0
+      },
+      "end": {
+        "med_ms": 260,
+        "p90_ms": 496,
+        "within_0.1s_pct": 22.5,
+        "within_0.2s_pct": 42.5
+      },
+      "fail": 0,
+      "lines": 40,
+      "exact_lines_moved": 3,
+      "exact_lines": 20,
+      "sec": 2.7,
+      "start_signed_mean_ms": -94,
+      "end_signed_mean_ms": -288
+    },
+    "ja": {
+      "start": {
+        "med_ms": 60,
+        "p90_ms": 1171,
+        "within_0.1s_pct": 77.5,
+        "within_0.2s_pct": 82.5
+      },
+      "end": {
+        "med_ms": 79,
+        "p90_ms": 351,
+        "within_0.1s_pct": 65.0,
+        "within_0.2s_pct": 82.5
+      },
+      "fail": 0,
+      "lines": 40,
+      "exact_lines_moved": 3,
+      "exact_lines": 20,
+      "sec": 2.4,
+      "start_signed_mean_ms": -234,
+      "end_signed_mean_ms": 8
+    }
+  }
+}
