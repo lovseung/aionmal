@@ -828,11 +828,23 @@ class Main(QMainWindow):
         for c, n in LANGS:
             self.cb_src.addItem(n, c)
         self.cb_asr = combo("인식 모델(ASR)", "<b>인식 모델</b><br>목록의 모델에 마우스를 올리면 자세한 설명이 나옵니다.<br>"
-                                             "Qwen3-ASR: 52개 언어 · Cohere 2.0: 14개 언어 고정밀 · Whisper: 가볍고 빠름")
+                                             "Qwen3-ASR: 52개 언어 · Cohere 2.0: 14개 언어 고정밀 · Whisper: 가볍고 빠름 · "
+                                             "WhisperX 방식: 자막 시각 정확 · Kotoba·ReazonSpeech: 일본어 전용")
         self.ck_align = QCheckBox("정밀 시각 정렬(Qwen3-ForcedAligner)")
         self.ck_align.setToolTip("단어·글자 단위로 시작·끝 시각을 맞춥니다. 끄면 빠르지만 자막 시각이 거칠어집니다.\n지원: 한·일·중·영 등 11개 언어")
         self.ck_align.setChecked(self.settings.value("job/align", "true") == "true")
         sl.addWidget(self.ck_align)
+        row = QHBoxLayout()
+        self.lbl_asr = QLabel("")
+        self.lbl_asr.setObjectName("hint")
+        self.lbl_asr.setWordWrap(True)
+        self.b_rec = QPushButton("추천 조합")
+        self.b_rec.setToolTip("<b>추천 조합</b><br>고른 원본 언어(영어·일본어)에 맞춰 이 PC에서 비교 시험한 결과로 "
+                              "인식 모델·정밀 정렬·번역 모델을 한 번에 고릅니다.<br>바꾼 뒤에도 직접 다시 고를 수 있습니다.")
+        self.b_rec.clicked.connect(self.apply_recommend)
+        row.addWidget(self.lbl_asr, 1)
+        row.addWidget(self.b_rec)
+        sl.addLayout(row)
         self.cb_tgt = combo("번역할 언어", "‘번역 안 함’이면 원문 자막만 만듭니다.")
         self.cb_tgt.addItem("번역 안 함", "")
         for c, n in LANGS:
@@ -894,6 +906,8 @@ class Main(QMainWindow):
             i = cb.findData(self.settings.value(key, cb.itemData(0)))
             cb.setCurrentIndex(max(i, 0))
         self.cb_asr.currentIndexChanged.connect(self.update_chips)
+        self.cb_asr.currentIndexChanged.connect(self.update_asr_hint)
+        self.cb_src.currentIndexChanged.connect(self.update_asr_hint)
         self.cb_mt.currentIndexChanged.connect(self.update_chips)
         self.cb_mt.currentIndexChanged.connect(self.update_think)
         sl.addStretch()
@@ -1199,9 +1213,36 @@ class Main(QMainWindow):
             i = cb.findData(want)
             cb.setCurrentIndex(max(i, 0))
             cb.blockSignals(False)
-        self.ck_align.setEnabled(self.cb_asr.currentData() == "qwen-asr" and models.installed("qwen-aligner"))
+        self.update_asr_hint()
         self.update_chips()
         self.update_think()
+
+    def update_asr_hint(self):
+        """인식 모델 칸 아래 안내: 일본어 전용 모델 경고, 원본 언어별 추천. 정밀 정렬 칸도 여기서 켜고 끈다."""
+        key, src = self.cb_asr.currentData() or "", self.cb_src.currentData() or ""
+        self.ck_align.setEnabled(key in model_info.ALIGN_OK and models.installed("qwen-aligner"))
+        rec = model_info.RECOMMEND.get(src)
+        if key in model_info.JA_ONLY and src not in ("", "ja"):     # 자동 감지는 일본어로 처리하므로 막지 않음
+            text = "⚠ 일본어 전용 모델입니다. 원본 언어를 ‘일본어’ 또는 ‘자동 감지’로 고르세요."
+        elif rec:
+            name = models.CATALOG[rec["asr"]]["short"]
+            text = f"추천: {name}" if key != rec["asr"] else f"추천 모델({name})을 쓰는 중"
+        else:
+            text = "원본 언어를 영어·일본어로 고르면 추천 조합을 알려 드립니다."
+        self.lbl_asr.setText(text)
+        self.lbl_asr.setToolTip(rec["why"] if rec else "추천은 이 PC에서 영어·일본어로 비교 시험한 결과만 근거로 합니다.")
+        self.b_rec.setEnabled(bool(rec))
+
+    def apply_recommend(self):
+        rec = model_info.RECOMMEND.get(self.cb_src.currentData() or "")
+        if not rec:
+            return
+        for cb, key in ((self.cb_asr, rec["asr"]), (self.cb_mt, rec["mt"])):
+            i = cb.findData(key)
+            if i >= 0:
+                cb.setCurrentIndex(i)
+        self.ck_align.setChecked(rec["align"])
+        self.log(f"추천 조합 적용: {self.cb_asr.currentText()} / {self.cb_mt.currentText()} — {rec['why']}")
 
     def update_way(self):
         w = self.cb_way.currentData()
@@ -2324,6 +2365,10 @@ class Main(QMainWindow):
         tgt = self.cb_tgt.currentData()
         if mode in ("asr", "all") and not models.installed(asr_key or ""):
             QMessageBox.information(self, "모델 필요", "인식 모델이 설치되어 있지 않습니다. ‘모델’에서 내려받으세요.")
+            return None
+        if mode in ("asr", "all") and asr_key in model_info.JA_ONLY and self.cb_src.currentData() not in ("", "ja"):
+            QMessageBox.information(self, "일본어 전용 모델", f"{self.cb_asr.currentText()} 은(는) 일본어 음성만 인식합니다.\n"
+                                    "‘원본 언어’를 ‘일본어’ 또는 ‘자동 감지’로 고르거나, 다른 인식 모델(예: Qwen3-ASR)을 고르세요.")
             return None
         if mode in ("mt", "all") and tgt:
             if not models.installed(mt_key or ""):

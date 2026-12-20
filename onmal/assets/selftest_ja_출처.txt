@@ -1,0 +1,4 @@
+selftest_ja.wav — 일본어 전용 인식 모델(Kotoba-Whisper·ReazonSpeech) 자체 점검용 시험 음성(8.9초)
+출처: Google FLEURS 데이터셋 ja_jp, 파일 5456444121865984118.wav (https://huggingface.co/datasets/google/fleurs)
+라이선스: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) — 원본 그대로, 편집하지 않음
+대사: このように、世に出てきた当時の鉛筆は多くの人にとって良き友人でした。

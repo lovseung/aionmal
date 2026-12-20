@@ -1,5 +1,16 @@
 # 변경 내역 — Stacy Onmal AI
 
+## Ver 1.24 (2026-12-20)
+### 인식 모델 4개 추가 · 영어/일본어 비교 · 추천 조합(2026-12-20 수정 요청서 9번)
+- 새 인식 모델: faster-whisper large-v3(MIT), WhisperX 방식(large-v3 + wav2vec2 단어 시각 정렬, 영어 facebook/wav2vec2-base-960h · 일본어 jonatasgrosman/wav2vec2-large-xlsr-53-japanese), Kotoba-Whisper v2.1(일본어 전용, Apache 2.0), ReazonSpeech k2 v2(일본어 전용, sherpa-onnx CPU, Apache 2.0). Kotoba·ReazonSpeech 는 문장부호 모델 punct_cap_seg 47개 언어(새 종류 'punct')로 부호를 붙이고, 설치돼 있으면 Qwen3 정렬기로 시각을 맞춤. `asr.make_engine(key)` 한 곳에서 엔진을 만듦(작업·자체 점검·비교 시험 공통).
+- WhisperX 패키지는 torch 2.8 고정이라 runtime(torch 2.11)과 충돌 → 같은 방식(torchaudio forced_align)을 직접 구현(사용자 결정 2026-12-20). MFA(Montreal Forced Aligner 3.4.5)는 싱크 보정(E단계) 비교용으로 작업 폴더 `tools/mfa`(git 제외, 8.7GB)에 별도 설치, 실행은 영문 연결 경로 `G:\StacyOnmalAI_MFA`(설치기·Kaldi가 한글 경로를 못 씀).
+- 결함 고침(비교 시험 중 발견): Whisper 엔진이 긴 음성을 통째로 넘겨 무음으로 나뉜 문장을 빠뜨림(영어 단어 35% 누락) → 말소리 구간(30초 이하)마다 인식하고 단어 시각으로 줄을 나눔(영어 단어 오류 30~40% → 6.2~6.6%). ReazonSpeech 가 첫 문장을 빠뜨림(sherpa-onnx 묶음 처리 + 말 시작에서 딱 자른 입력) → 하나씩 처리, 앞뒤 실제 음성 0.3초 + 무음 0.5초를 붙여 넣음(일본어 글자 오류 19.1% → 7.9%). 자막 시각에 numpy 값이 섞이던 것을 `split_lines` 에서 일반 숫자로.
+- 비교(FLEURS 영·일 각 40문장을 이어 붙여 실제 프로그램 경로로, `tools/bench_asr2.py`, 결과 `작업기록/2026-12-20_v1.20_수정요청서/asr_bench/비교표.md`): 영어 단어 오류 Cohere 5.54% · Qwen3 5.75% · large-v3/WhisperX 6.19% · turbo 6.62%, 일본어 글자 오류 Cohere 4.92% · large-v3/WhisperX 6.17% · turbo 6.31% · Qwen3 7.75% · ReazonSpeech 7.88% · Kotoba 9.32%. 말 시작 오차 중앙값: Whisper 단독 약 200ms, 나머지 40~70ms. 그래픽 메모리 최대 5.0GB(turbo)~8.5GB(Qwen3), ReazonSpeech 는 CPU. 영어 검열 낱말 21개 중 20개 보존(모든 다국어 모델).
+- 화면: 인식 모델 칸 아래 안내 한 줄과 ‘추천 조합’ 단추(원본 언어 영어 → Qwen3-ASR + 정밀 정렬 + Gemma 4 12B, 일본어 → Cohere 2.0 + Gemma 4 12B, 근거는 말풍선). 일본어 전용 모델을 일본어가 아닌 원본 언어와 고르면 안내하고 시작을 막음(자동 감지는 일본어로 처리). 정밀 정렬 칸은 Qwen3·Kotoba·ReazonSpeech 에서 켜짐(WhisperX·Cohere·Whisper 는 자체 시각). 모델 설명(`model_info`)에 새 7개와 기존 인식 모델의 오늘 실측값.
+- 일본어 자체 점검 음성 `onmal/assets/selftest_ja.wav`(FLEURS, CC BY 4.0, 출처 파일 함께). 자체 점검 통과: Kotoba 186초(첫 읽기), ReazonSpeech 18초, WhisperX 42초, 문장부호 2초.
+- 패키지 추가: sherpa-onnx 2.0.4, punctuators 0.0.5(기존 패키지 변경 없음 확인). 기본 배포 묶음(BUNDLE)은 그대로.
+- 시험: 단위 66개(추천표·글자 시각 3개 추가), 새 화면 시험 `tests/gui_v124_check.py` 16개, 기존 화면 시험 1.23 22·1.20 36·편집 68·전문 편집 34·교정 26 통과, 화면 기본 점검 통과. 편집 시험의 Ctrl+Z 항목이 창 초점을 잃으면 흔들려 시험 쪽에서 창을 활성화하도록 보강(이전 코드에서도 다른 항목이 같은 이유로 흔들림).
+
 ## Ver 1.23 (2026-12-20)
 ### 선택 구간 번역 · 문맥 교정 창에 영상·파형·편집(2026-12-20 수정 요청서 7·4번)
 - 고른 줄만 번역: 표에서 줄을 고르고 오른쪽 클릭 → ‘선택한 N줄만 번역’(Ctrl+Shift+T). 모델·번역 방식·2차 자연화는 메인 화면 설정 그대로. 고르지 않은 줄의 번역·직접 고친 내용·시각·원문은 그대로. 한 문장이 여러 줄로 나뉘어 있으면 그 문장의 다른 줄도 함께 번역(줄 나눔 비율이 맞게). 앞 대사 문맥은 전체 원문에서 가져옴. 되돌리기 기록 이름 ‘번역 (고른 줄)’. `translate_segments(only=)`, `review.naturalize(only=)`, 작업 `job["only"]`.

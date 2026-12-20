@@ -106,9 +106,13 @@ ok("표에서 Space = 재생/멈춤", st0 != st1 and w.player.mp.playbackState()
 ok("표에서 Space 가 편집을 시작하지 않음", T.state() != QAbstractItemView.EditingState)
 
 # 3) 편집칸 밖 Ctrl+Z / Ctrl+Y = 자막 되돌리기
+w.activateWindow()                     # 창 단위 단축키라 다른 프로그램이 앞에 있으면 전달되지 않음(시험 환경 흔들림 방지)
+T.setFocus()
+wait(200)
 QTest.keyClick(T, Qt.Key_Z, Qt.ControlModifier)
 wait(300)
-ok("Ctrl+Z 로 줄바꿈 편집 되돌림", w.files[p]["segments"][0]["tr"] == "오늘 뭐 하고 있었어?")
+ok("Ctrl+Z 로 줄바꿈 편집 되돌림", w.files[p]["segments"][0]["tr"] == "오늘 뭐 하고 있었어?",
+   f'{w.files[p]["segments"][0]["tr"]!r} · 되돌리기 {w.undo.undoText()!r} · 초점 {type(QApplication.focusWidget()).__name__}')
 QTest.keyClick(T, Qt.Key_Y, Qt.ControlModifier)
 wait(300)
 ok("Ctrl+Y 로 다시 실행", w.files[p]["segments"][0]["tr"] == tr0)

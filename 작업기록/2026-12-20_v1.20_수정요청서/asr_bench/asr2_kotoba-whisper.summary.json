@@ -1,0 +1,23 @@
+{
+  "key": "kotoba-whisper",
+  "name": "Kotoba-Whisper v2.1 (일본어 전용)",
+  "vram_base_mb": 2907,
+  "langs": {
+    "ja": {
+      "metric": "CER",
+      "score_pct": 9.32,
+      "detected": "ja",
+      "sec": 49.2,
+      "rtf": 0.078,
+      "lines": 115,
+      "lines_with_punct": 104,
+      "device": "cuda:0",
+      "onset_med_ms": 40,
+      "onset_p90_ms": 240,
+      "onset_within_0.2s_pct": 87.5,
+      "onset_within_0.5s_pct": 97.5,
+      "onset_mean_signed_ms": -16
+    }
+  },
+  "vram_peak_mb": 5315
+}

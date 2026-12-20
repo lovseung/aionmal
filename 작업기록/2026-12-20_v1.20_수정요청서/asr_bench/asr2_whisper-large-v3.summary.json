@@ -1,0 +1,44 @@
+{
+  "key": "whisper-large-v3",
+  "name": "faster-whisper large-v3",
+  "vram_base_mb": 2969,
+  "langs": {
+    "en": {
+      "metric": "WER",
+      "score_pct": 6.19,
+      "detected": "en",
+      "sec": 59.0,
+      "rtf": 0.129,
+      "lines": 137,
+      "lines_with_punct": 77,
+      "device": "cuda/float16",
+      "onset_med_ms": 220,
+      "onset_p90_ms": 500,
+      "onset_within_0.2s_pct": 37.5,
+      "onset_within_0.5s_pct": 90.0,
+      "onset_mean_signed_ms": -236
+    },
+    "ja": {
+      "metric": "CER",
+      "score_pct": 6.17,
+      "detected": "ja",
+      "sec": 40.9,
+      "rtf": 0.065,
+      "lines": 106,
+      "lines_with_punct": 69,
+      "device": "cuda/float16",
+      "onset_med_ms": 200,
+      "onset_p90_ms": 260,
+      "onset_within_0.2s_pct": 57.5,
+      "onset_within_0.5s_pct": 100.0,
+      "onset_mean_signed_ms": -157
+    }
+  },
+  "uncensored_en": {
+    "keep_words": 21,
+    "kept": 20,
+    "kept_pct": 95.2,
+    "asterisk_lines": 0
+  },
+  "vram_peak_mb": 6326
+}

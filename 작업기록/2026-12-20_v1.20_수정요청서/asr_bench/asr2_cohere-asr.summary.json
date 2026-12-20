@@ -1,0 +1,44 @@
+{
+  "key": "cohere-asr",
+  "name": "Cohere Transcribe 2.0",
+  "vram_base_mb": 2926,
+  "langs": {
+    "en": {
+      "metric": "WER",
+      "score_pct": 5.54,
+      "detected": "en",
+      "sec": 71.8,
+      "rtf": 0.157,
+      "lines": 139,
+      "lines_with_punct": 85,
+      "device": "cuda:0",
+      "onset_med_ms": 70,
+      "onset_p90_ms": 220,
+      "onset_within_0.2s_pct": 87.5,
+      "onset_within_0.5s_pct": 97.5,
+      "onset_mean_signed_ms": -59
+    },
+    "ja": {
+      "metric": "CER",
+      "score_pct": 4.92,
+      "detected": "ja",
+      "sec": 18.7,
+      "rtf": 0.03,
+      "lines": 108,
+      "lines_with_punct": 96,
+      "device": "cuda:0",
+      "onset_med_ms": 40,
+      "onset_p90_ms": 100,
+      "onset_within_0.2s_pct": 95.0,
+      "onset_within_0.5s_pct": 97.5,
+      "onset_mean_signed_ms": 4
+    }
+  },
+  "uncensored_en": {
+    "keep_words": 21,
+    "kept": 20,
+    "kept_pct": 95.2,
+    "asterisk_lines": 0
+  },
+  "vram_peak_mb": 8440
+}

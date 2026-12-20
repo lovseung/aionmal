@@ -38,6 +38,7 @@ samples/
 *.mp4
 *.mkv
 *.wav
+!onmal/assets/selftest_*.wav
 *.mp3
 *.m4a
 *.flac
@@ -57,3 +58,6 @@ _삭제대기_*/
 
 # 사용자 영상 대사가 들어간 모델 비교표(공개 저장소에 올리지 않음)
 작업기록/**/모델비교_*.md
+
+# MFA(Miniforge+Kaldi) 이 PC 전용 — 실제 파일은 여기, 실행은 영문 연결 경로 G:\StacyOnmalAI_MFA 로
+tools/mfa/

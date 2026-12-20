@@ -1,0 +1,44 @@
+{
+  "key": "whisper-turbo",
+  "name": "faster-whisper large-v3-turbo",
+  "vram_base_mb": 2963,
+  "langs": {
+    "en": {
+      "metric": "WER",
+      "score_pct": 6.62,
+      "detected": "en",
+      "sec": 36.8,
+      "rtf": 0.081,
+      "lines": 141,
+      "lines_with_punct": 89,
+      "device": "cuda/float16",
+      "onset_med_ms": 220,
+      "onset_p90_ms": 500,
+      "onset_within_0.2s_pct": 37.5,
+      "onset_within_0.5s_pct": 90.0,
+      "onset_mean_signed_ms": -236
+    },
+    "ja": {
+      "metric": "CER",
+      "score_pct": 6.31,
+      "detected": "ja",
+      "sec": 20.2,
+      "rtf": 0.032,
+      "lines": 106,
+      "lines_with_punct": 73,
+      "device": "cuda/float16",
+      "onset_med_ms": 200,
+      "onset_p90_ms": 260,
+      "onset_within_0.2s_pct": 60.0,
+      "onset_within_0.5s_pct": 100.0,
+      "onset_mean_signed_ms": -148
+    }
+  },
+  "uncensored_en": {
+    "keep_words": 21,
+    "kept": 20,
+    "kept_pct": 95.2,
+    "asterisk_lines": 0
+  },
+  "vram_peak_mb": 5146
+}
