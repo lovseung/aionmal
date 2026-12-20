@@ -1,12 +1,14 @@
 """AI 문맥 교정 창(Ver 1.16). 제안만 보여 주고, 사용자가 체크한 것만 번역 칸에 적용한다(되돌리기 1번으로 복원).
-원문·시각·줄 수는 이 창에서 바꿀 수 없다."""
+Ver 1.23: 오른쪽에 본 창의 영상·파형·편집 영역을 빌려 와 보여 준다(창을 닫으면 제자리로). 그 칸에서 고친 원문·번역·시간은
+본 창과 같은 경로(Main.apply)로 반영되어 Ctrl+Z 로 되돌릴 수 있다. 줄 수는 이 창에서 바꾸지 않는다(제안의 줄 번호 보호)."""
 from __future__ import annotations
 
 import copy
 import difflib
 import html
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QSplitter, QHBoxLayout, QHeaderView,
                                QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -97,7 +99,16 @@ class ReviewDialog(QDialog):
         review.set_words(**review.load_words(WORDS))
         self.setWindowTitle(f"AI 문맥 교정 — {'선택한 ' if rows else '전체 '}{len(self.rows)}줄")
         self.resize(1280, 820)
-        v = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 6, 6, 6)
+        self.hsplit = QSplitter(Qt.Horizontal)              # 왼쪽: 기존 교정 화면 · 오른쪽: 영상·파형·편집(본 창에서 빌려 옴)
+        self.hsplit.setChildrenCollapsible(False)
+        self.hsplit.setHandleWidth(8)
+        outer.addWidget(self.hsplit)
+        left = QWidget()
+        self.hsplit.addWidget(left)
+        v = QVBoxLayout(left)
+        v.setContentsMargins(0, 0, 0, 0)
 
         top = QHBoxLayout()
         top.addWidget(QLabel("교정 모델"))
@@ -216,8 +227,85 @@ class ReviewDialog(QDialog):
         bot.addWidget(self.b_apply)
         bot.addWidget(b_close)
         v.addLayout(bot)
+        self.borrowed: list = []
+        self.borrow_view()
+        self.table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self.show_row(r))
         self.update_count()
         self.restore_progress()
+
+    # ---------- 영상·파형·편집(본 창 것을 빌려 씀) ----------
+    def borrow_view(self):
+        """본 창의 재생기+파형(pv_split)과 편집 영역(edp)을 오른쪽 칸으로 옮긴다. 신호 연결은 그대로라
+        재생·탐색·파형 끌기·편집 확정이 본 창과 똑같이 동작한다(되돌리기 포함). done() 에서 제자리로 돌린다."""
+        win = self.win
+        if not hasattr(win, "pv_split") or not hasattr(win, "edp"):
+            return
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        hint = QLabel("제안 줄을 고르면 그 대사로 이동합니다 · Ctrl+Space 재생/멈춤 · F5 고른 줄 재생 · "
+                      "아래 편집 칸에서 원문·번역·시작·끝을 고치고 Ctrl+Enter(되돌리기 Ctrl+Z 는 본 창)")
+        hint.setWordWrap(True)
+        hint.setToolTip("이 칸은 본 창의 영상·파형·편집 영역을 잠시 옮겨 온 것입니다. 창을 닫으면 본 창 제자리로 돌아갑니다.<br>"
+                        "파형에서 자막 상자 끝을 끌면 시작·끝 시간이 바뀝니다(앞뒤 줄과 겹치지 않게 자동으로 맞춤).<br>"
+                        "줄 추가·삭제·나누기·합치기는 제안의 줄 번호가 어긋나므로 이 창에서는 하지 않습니다(본 창에서).")
+        rv.addWidget(hint)
+        vs = QSplitter(Qt.Vertical)
+        vs.setChildrenCollapsible(False)
+        rv.addWidget(vs, 1)
+        for w in (win.pv_split, win.edp):
+            par = w.parentWidget()
+            if isinstance(par, QSplitter):
+                self.borrowed.append((w, par, par.indexOf(w), par.sizes()))
+            else:
+                lay = par.layout()
+                self.borrowed.append((w, lay, lay.indexOf(w), None))
+            vs.addWidget(w)
+        vs.setStretchFactor(0, 3)
+        vs.setStretchFactor(1, 1)
+        self.hsplit.addWidget(right)
+        hs = win.settings.value("review/hsplit")
+        if hs:
+            self.hsplit.restoreState(hs)
+        else:                                               # 처음 열 때: 오른쪽 칸만큼 넓힌다(화면 안에서)
+            scr = self.screen().availableGeometry()
+            self.resize(min(scr.width() - 40, 1280 + 620), min(scr.height() - 60, max(self.height(), 900)))
+            self.hsplit.setSizes([1280, 620])
+        for seq, fn in (("Ctrl+Space", win.player.toggle), ("F5", win.play_sel)):
+            a = QAction(self)
+            a.setShortcut(QKeySequence(seq))
+            a.triggered.connect(fn)
+            self.addAction(a)
+        win.player.mp.pause()
+        win.keep_rows = True                                # 창이 열려 있는 동안 줄 수 바꾸는 편집을 막음(Main.apply)
+
+    def give_back(self):
+        """빌린 영상·파형·편집 영역을 본 창의 원래 자리·크기로 돌린다."""
+        if self.borrowed and self.win.edp.dirty():
+            self.win.commit_panel()                          # 편집 칸에 입력 중이던 글자를 잃지 않게 먼저 확정
+        for w, holder, idx, state in self.borrowed:
+            if isinstance(holder, QSplitter):
+                holder.insertWidget(idx, w)
+                w.show()
+                holder.setSizes(state)
+                QTimer.singleShot(0, lambda h=holder, z=state: h.setSizes(z))   # 창이 다시 배치된 뒤 한 번 더(몇 픽셀 밀림 방지)
+            else:
+                holder.insertWidget(idx, w, 1)
+                w.show()
+        self.borrowed = []
+
+    def show_row(self, r: int):
+        """제안 표에서 고른 줄로 본 창의 표·영상·파형·편집 칸을 옮긴다(재생은 하지 않음)."""
+        if 0 <= r < len(self.items) and self.win.cur == self.path:
+            self.win.select_row(self.items[r]["row"])
+
+    def done(self, code: int):
+        """닫기·Esc·창 닫기 모두 여기를 지난다: 빌린 칸을 먼저 돌려준다."""
+        if self.borrowed:
+            self.win.settings.setValue("review/hsplit", self.hsplit.saveState())
+            self.give_back()
+        self.win.keep_rows = False
+        super().done(code)
 
     # ---------- 실행 ----------
     def start(self, task: str, resume: bool | None = None):

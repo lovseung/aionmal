@@ -352,10 +352,10 @@ AUTO_KINDS = ("fix", "level", "big")      # 자동 적용. 'cut'(원문 내용 �
 
 
 def naturalize(server, segs: list[dict], tgt: str, with_context: bool = False, user: str = "", progress=None,
-               cancelled=None, keep_strength: bool = True) -> tuple[int, list[str], str]:
+               cancelled=None, keep_strength: bool = True, only=None) -> tuple[int, list[str], str]:
     """번역이 있는 줄을 '순화 없이 자연스럽게' 스타일로 다듬어 바로 적용. (바뀐 줄 수, 문제 기록, 문맥 정리).
     keep_strength: 수위 '더 강하게'일 때 거친 말이 줄어드는 고침은 버린다(실측: '다른 년' → '다른 여자')."""
-    rows = [i for i, s in enumerate(segs) if (s.get("tr") or "").strip()]
+    rows = [i for i, s in enumerate(segs) if (s.get("tr") or "").strip() and (only is None or i in only)]
     notes = ""
     if with_context and rows and not (cancelled and cancelled()):
         notes = tidy_notes(server.chat_ex(context_prompt(segs, tgt), 700)[0])

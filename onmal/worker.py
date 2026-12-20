@@ -3,7 +3,7 @@ GUI 와 다른 프로세스에서 모델을 돌린다(모델이 죽어도 GUI �
 stdout 에 한 줄짜리 JSON 으로 알린다: {"t":"stage"|"progress"|"log"|"result"|"error", ...}
 job = {"mode":"asr"|"mt"|"all", "input": 미디어 경로, "segments": [..](mt 일 때), "src": "ko"|null(자동),
        "tgt": "en"|null, "asr": "qwen"|"whisper", "aligner": true, "device": "auto"|"cpu",
-       "mt_model": gguf 경로, "mt_key": 모델 키, "mt_opts": 번역 지시문·용어집(translate.DEFAULT_OPTS), "work": 작업 폴더}
+       "mt_model": gguf 경로, "mt_key": 모델 키, "only": [줄 번호](mt 일 때 고른 줄만 번역), "mt_opts": 번역 지시문·용어집(translate.DEFAULT_OPTS), "work": 작업 폴더}
 일시정지: job["pause_file"] 이 있는 동안 다음 작업 단위 앞에서 기다린다. 정지: job["stop_file"] 을 만들면 멈춘다. 번역 중이면 지금까지 번역한 줄을 결과로 돌려주고, 인식 중이면 기존 결과를 건드리지 않는다."""
 from __future__ import annotations
 
@@ -84,7 +84,8 @@ def run(job: dict) -> dict:
         emit(t="partial", **result)
 
     if mode in ("mt", "all") and job.get("tgt"):
-        from .translate import SYSTEM_LLM, LlamaServer, translate_segments
+        from .translate import SYSTEM_LLM, LlamaServer, sentence_groups, translate_segments
+        only = set(job["only"]) if job.get("only") is not None else None    # 선택 구간 번역: 고른 줄 번호
         emit(t="stage", stage="mt_load")
         t0 = time.time()
         m = models.CATALOG.get(job.get("mt_key") or "", {})
@@ -100,7 +101,10 @@ def run(job: dict) -> dict:
             t0 = time.time()
             translate_segments(srv, result["segments"], job["tgt"],
                                progress=lambda d, n: emit(t="progress", stage="mt", done=d, total=n),
-                               cancelled=stopped, opts=job.get("mt_opts"))
+                               cancelled=stopped, opts=job.get("mt_opts"), only=only)
+        if only is not None:   # 문장 일부만 골랐으면 같은 문장의 다른 줄도 함께 번역되므로, 2차 자연화도 그 줄까지
+            only = {i for g in sentence_groups(result["segments"]) if only.intersection(g) for i in g}
+            emit(t="log", msg=f"선택 구간 번역: {len(only)}줄(같은 문장의 이어진 줄 포함), 나머지 줄은 그대로")
         done = sum(1 for s in result["segments"] if s.get("tr"))
         flagged = sum(1 for s in result["segments"] if s.get("tr_flag"))
         emit(t="log", msg=f"번역 {time.time() - t0:.1f}초, 의심 표시 {flagged}개"
@@ -123,7 +127,8 @@ def run(job: dict) -> dict:
                     emit(t="stage", stage="nat")
                     n, probs, _notes = review.naturalize(srv, result["segments"], job["tgt"], way == "natural_ctx", user,
                                                          progress=lambda d, k: emit(t="progress", stage="nat", done=d, total=k),
-                                                         cancelled=stopped, keep_strength=o.get("intensity", "boost") == "boost")
+                                                         cancelled=stopped, keep_strength=o.get("intensity", "boost") == "boost",
+                                                         only=only)
                 emit(t="log", msg=f"2차 자연화({rm['short']}{', 문맥 교정' if way == 'natural_ctx' else ''}) {time.time() - t0:.1f}초, "
                                   f"다듬은 줄 {n}개" + (f", 건너뛴 묶음 {len(probs)}건" if probs else ""))
     return result

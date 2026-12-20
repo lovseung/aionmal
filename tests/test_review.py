@@ -277,3 +277,12 @@ def test_naturalize_keeps_strength_when_boost():
     # 수위 '원문 그대로'여도 기존 순화 검사(heat 'soft')가 막는다
     fake = Fake([json.dumps([{"id": 1, "tr": "또 다른 여자랑 있었지?", "reason": "자연스럽게"}])])
     assert review.naturalize(fake, segs, "ko", keep_strength=False)[0] == 0
+
+
+def test_naturalize_only_selected_rows():
+    """선택 구간 번역 뒤 2차 자연화는 고른 줄만 모델에 보내고 고친다."""
+    segs = [seg("どこ行くの？", "어디로 가는 것입니까?", 0), seg("何してるの？", "무엇을 하고 있습니까?", 1)]
+    fake = Fake([json.dumps([{"id": 2, "tr": "뭐 해?", "reason": "자연스럽게"}])])
+    n, _probs, _notes = review.naturalize(fake, segs, "ko", only={1})
+    assert n == 1 and segs[1]["tr"] == "뭐 해?" and segs[0]["tr"] == "어디로 가는 것입니까?" and "tr_raw" not in segs[0]
+    assert len(fake.prompts) == 1 and "무엇을 하고" in fake.prompts[0]

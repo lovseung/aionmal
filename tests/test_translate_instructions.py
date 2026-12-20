@@ -65,3 +65,20 @@ def test_review_does_not_fill_blank_interj():
     segs = [{"text": "あっ", "tr": ""}, {"text": "そこ", "tr": "거기"}]
     out, _ = suggestions(segs, [0, 1], [{"id": 1, "tr": "아"}, {"id": 2, "tr": "거기야"}])
     assert [g["row"] for g in out] == [1]
+
+
+def test_translate_only_selected_rows_keeps_others():
+    """선택 구간 번역(C단계 7번): 고른 줄이 든 문장만 번역하고 나머지 줄·시간은 그대로."""
+    from onmal.translate import translate_segments
+    segs = [{"start": 0, "end": 1, "text": "First one.", "lang": "en", "tr": "첫째(직접 고침)", "edited": True},
+            {"start": 5, "end": 6, "text": "Second", "lang": "en", "tr": "옛 번역", "tr_raw": "옛", "tr_nat": "옛 번역"},
+            {"start": 6.2, "end": 7, "text": "part.", "lang": "en", "tr": "옛"},
+            {"start": 20, "end": 21, "text": "Fourth.", "lang": "en", "tr": "넷째"}]
+    before = [(s["start"], s["end"], s["text"]) for s in segs]
+    seen = []
+    srv = FakeServer()
+    translate_segments(srv, segs, "ko", opts={"use_glossary": False}, only=[1], progress=lambda d, n: seen.append((d, n)))
+    assert [src for src, _ in srv.limits] == ["Second part."]             # 같은 문장의 이어진 줄까지 한 번에
+    assert segs[0]["tr"] == "첫째(직접 고침)" and segs[3]["tr"] == "넷째"   # 고르지 않은 줄은 그대로
+    assert segs[1]["tr"] != "옛 번역" and "tr_raw" not in segs[1]          # 새 1차 번역 → 지난 자연화 기록 버림
+    assert [(s["start"], s["end"], s["text"]) for s in segs] == before and seen[-1] == (2, 2)
