@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyledItemDelegate,
                                QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import edit, media, models, paths, prompt_ui, subtitle, update
+from . import corrections, edit, media, models, paths, prompt_ui, subtitle, update
 from .editpanel import EditPanel, passes
 from . import model_info
 from .help import HelpDialog
@@ -1519,6 +1519,13 @@ class Main(QMainWindow):
         if path == self.cur:
             QTimer.singleShot(0, lambda: self.fill_table(keep_row=row if row >= 0 else None))
 
+    def lbl_corr_note(self, add: int, upd: int):
+        self.log(f"번역을 고친 줄을 수정 데이터에 기록했습니다(새로 {add}, 바뀜 {upd}) — 도구 → 내 수정 데이터")
+
+    def open_corrections(self):
+        from .corrections_ui import CorrectionsDialog
+        CorrectionsDialog(self).exec()
+
     def mark_dirty(self, path: str):
         self.dirty.add(path)
         self.save_timer.start(800)
@@ -1530,6 +1537,13 @@ class Main(QMainWindow):
                     edit.save_project(PROJ, p, self.files[p])
                 except OSError as e:
                     self.log(f"자동 저장 실패: {e}")
+                d = self.files[p]
+                try:                                          # AI 번역을 고친 줄 → 사용자 수정 데이터(학습용)
+                    add, upd, _gone = corrections.record(Path(p).name, d["segments"], d.get("lang") or "", d.get("tgt") or "")
+                    if add or upd:
+                        self.lbl_corr_note(add, upd)
+                except OSError as e:
+                    self.log(f"수정 데이터 저장 실패: {e}")
             self.dirty.discard(p)
 
     def on_edit(self, it: QTableWidgetItem):
@@ -2122,6 +2136,7 @@ class Main(QMainWindow):
         m.addSeparator()
         m.addAction("AI 문맥 교정 — 전체…", lambda: self.open_review(False))
         m.addAction("AI 문맥 교정 — 선택한 줄…", lambda: self.open_review(True))
+        m.addAction("내 수정 데이터(번역 맞춤 학습용)…", self.open_corrections)
         m.addSeparator()
         m.addAction("소리 편집 반영한 오디오 내보내기(WAV)…", self.export_audio)
         m.addAction("소리 편집 반영한 새 영상 만들기…", lambda: self.export_video(False))

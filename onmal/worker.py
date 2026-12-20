@@ -103,9 +103,16 @@ def run(job: dict) -> dict:
             emit(t="log", msg=f"번역 모델 로딩 {time.time() - t0:.1f}초" + (" · 생각 모드 켬(느림)" if think else ""))
             emit(t="stage", stage="mt")
             t0 = time.time()
+            before = [s.get("tr_raw") for s in result["segments"]]
             translate_segments(srv, result["segments"], job["tgt"],
                                progress=lambda d, n: emit(t="progress", stage="mt", done=d, total=n),
                                cancelled=stopped, opts=job.get("mt_opts"), only=only)
+        way0 = job.get("way") or "natural"
+        meta = {"model": job.get("mt_key") or "", "way": way0, "think": think,      # 사용자 수정 데이터에 남길 번역 설정
+                "refine": (job.get("refine_key") or "") if way0 == "natural_ctx" or (way0 == "natural" and job.get("refine")) else ""}
+        for s, b in zip(result["segments"], before):
+            if s.get("tr_raw") is not None and (s.get("tr_raw") != b or "mt" not in s):
+                s["mt"] = meta
         if only is not None:   # 문장 일부만 골랐으면 같은 문장의 다른 줄도 함께 번역되므로, 2차 자연화도 그 줄까지
             only = {i for g in sentence_groups(result["segments"]) if only.intersection(g) for i in g}
             emit(t="log", msg=f"선택 구간 번역: {len(only)}줄(같은 문장의 이어진 줄 포함), 나머지 줄은 그대로")

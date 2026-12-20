@@ -80,7 +80,7 @@ def test_translate_only_selected_rows_keeps_others():
     translate_segments(srv, segs, "ko", opts={"use_glossary": False}, only=[1], progress=lambda d, n: seen.append((d, n)))
     assert [src for src, _ in srv.limits] == ["Second part."]             # 같은 문장의 이어진 줄까지 한 번에
     assert segs[0]["tr"] == "첫째(직접 고침)" and segs[3]["tr"] == "넷째"   # 고르지 않은 줄은 그대로
-    assert segs[1]["tr"] != "옛 번역" and "tr_raw" not in segs[1]          # 새 1차 번역 → 지난 자연화 기록 버림
+    assert segs[1]["tr"] != "옛 번역" and segs[1]["tr_raw"] == segs[1]["tr"] and "tr_nat" not in segs[1]   # 새 1차 번역이 AI 최초 번역, 지난 자연화 기록 버림
     assert [(s["start"], s["end"], s["text"]) for s in segs] == before and seen[-1] == (2, 2)
 
 
