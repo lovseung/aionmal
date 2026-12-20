@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayou
 
 from . import edit, sync
 
-ALIGNER_NAMES = {"w2v": "wav2vec2 (영·일 추천)", "qwen": "Qwen3-ForcedAligner", "mfa": "MFA (이 PC 전용, 느림)"}
+ALIGNER_NAMES = {"w2v": "wav2vec2 (영·일 추천)", "qwen": "Qwen3-ForcedAligner", "mfa": "MFA (느림, 처음 준비 30초 이상)"}
 
 
 def ts(t: float) -> str:

@@ -9,16 +9,16 @@ from pathlib import Path
 from . import paths
 
 TRAIN = paths.ROOT / "tools" / "train"
-TRAIN_PY = TRAIN / "venv" / "Scripts" / "python.exe"
+TRAIN_PY = TRAIN / "python" / "python.exe"        # 프로그램 runtime 과 같은 내장형 파이썬 3.12(시스템 파이썬 불필요, 폴더째 옮겨도 동작)
 CONVERT = TRAIN / "llama.cpp-b13171" / "convert_lora_to_gguf.py"      # bin/llama 의 llama-server 와 같은 빌드(b13171)
 NOWIN = 0x08000000
 
 # 학습할 수 있는 번역 모델: GGUF(번역에 씀) 키 → 학습용 원본(비양자화) 모델. 실측 전 모델은 note 로 알림.
 BASES = {
     "hy-mt3-7b": {"repo": "tencent/Hy-MT3-7B", "dir": "Hy-MT3-7B", "size": "15GB", "license": "Apache 2.0",
-                  "note": "권장 · 실측: 그래픽 메모리 최대 7GB, 100줄×3회 약 3분"},
+                  "need_gb": 8, "note": "권장 · 실측: 그래픽 메모리 최대 7GB, 100줄×3회 약 3분"},
     "gemma4-12b": {"repo": "huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated", "dir": "gemma-4-12b-abliterated",
-                   "size": "24GB", "license": "Apache 2.0",
+                   "size": "24GB", "license": "Apache 2.0", "need_gb": 12,
                    "note": "가능 · 실측: 그래픽 메모리 최대 10GB(다른 프로그램을 닫으세요), 불러오기 4~5분, 100줄×3회 약 14분"},
 }
 
@@ -90,7 +90,20 @@ def _env() -> dict:
     return e
 
 
+def set_active(settings, key: str, gguf) -> None:
+    """설정에는 결과 이름만 저장(절대 경로를 쓰면 프로그램 폴더를 옮겼을 때 결과가 빠짐)."""
+    settings.setValue(f"lora/{key}", Path(gguf).parent.name if gguf else "")
+
+
 def active(settings, key: str) -> Path | None:
-    """지금 번역에 붙이는 학습 결과(GGUF). 설정이 없거나 파일이 사라졌으면 None(원본 모델 그대로)."""
+    """지금 번역에 붙이는 학습 결과(GGUF). 설정이 없거나 파일이 사라졌으면 None(원본 모델 그대로).
+    예전 판이 저장한 절대 경로가 없어졌으면(폴더를 옮김) 같은 이름의 결과를 이 프로그램 폴더에서 찾는다."""
     v = settings.value(f"lora/{key}", "") if settings is not None else ""
-    return Path(v) if v and Path(v).exists() else None
+    if not v:
+        return None
+    p = Path(v)
+    if not p.is_absolute():
+        p = root(key) / v / "adapter.gguf"
+    elif not p.exists():
+        p = root(key) / p.parent.name / "adapter.gguf"
+    return p if p.exists() else None

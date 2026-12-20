@@ -94,6 +94,8 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 - 설치 프로그램 AppId GUID는 `244C8071-7E5B-463C-B350-AD8022F47A7B`입니다. 바꾸지 마세요. LipSync와 다른 값이어야 합니다.
 - 두 형태는 각각 따로 실행해 시험합니다. 시험하지 않은 형태는 완료로 보고하지 않습니다.
 - 캐시(`cache\`)와 모델(`models\`)은 작업 폴더 안에 둡니다. 두 폴더 모두 git에 올리지 않습니다.
+- **통합 Portable(Ver 1.28, 사용자 요청 2026-12-21)**: `dist\Portable\StacyOnmalAI_v<버전>_Portable_Full` 하나만 둡니다(중복 Portable·Setup 사본 없음). 모든 모델 + 맞춤 학습 환경(`tools\train\python` 내장 파이썬, `tools\train\llama.cpp-b13171`) + 학습용 원본(`models\train_base`) + MFA(`tools\mfa`)를 넣습니다. 갱신은 `python installer/build.py portable` 대신 작업기록 `2026-12-21_v1.28_통합Portable\portable_sync.py <작업폴더> <Portable> --apply`(바뀐 것만 복사, 사용자 자료·학습 결과는 그대로)를 씁니다. 버전을 올리면 폴더 이름의 버전도 바꿉니다.
+- 다른 PC 대응: 모든 경로는 프로그램 폴더 기준입니다. MFA 는 한글 경로에서 못 돌아서 `%ProgramData%\StacyOnmalAI\mfa_<경로 해시>` 연결 폴더를 자동으로 만들어 씁니다(`onmal/sync.py`). 하드웨어는 `onmal/hw.py` 가 감지합니다.
 
 ## 3-2. 사용자 가이드 (사용자 요청 2026-12-17)
 - 통합 사용자 가이드는 루트의 `USER_GUIDE.md`, 그림은 `docs/guide_images/`입니다.

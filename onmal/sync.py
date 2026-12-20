@@ -4,10 +4,11 @@
 정렬기 3종을 같은 모양으로 부른다: align(조각 음성, 원문, 언어) → [(단위 글자, 시작, 끝)] (조각 기준 초) 또는 None.
 - qwen: Qwen3-ForcedAligner-0.6B (11개 언어)
 - w2v: wav2vec2 CTC(WhisperX 와 같은 모델: 영어 base-960h, 일본어 xlsr-53-japanese)
-- mfa: Montreal Forced Aligner 3.4(Kaldi). 이 PC 에만 별도 설치(tools/mfa, 실행은 영문 연결 경로) — 없으면 목록에 안 나옴
+- mfa: Montreal Forced Aligner 3.4(Kaldi). tools/mfa(Portable 에 포함, 한글 경로면 영문 연결 폴더를 자동으로 만들어 실행) — 없으면 목록에 안 나옴
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -20,12 +21,66 @@ import numpy as np
 from . import paths
 from .asr import QWEN_LANG, SR, _free, _kept
 
-MFA_ROOT = Path(os.environ.get("ONMAL_MFA_ROOT", r"G:\StacyOnmalAI_MFA"))     # 한글 경로를 못 쓰는 Kaldi 용 영문 연결 경로
+MFA_REAL = paths.ROOT / "tools" / "mfa"        # 프로그램 폴더 안(Portable 에 함께 들어감). ONMAL_MFA_ROOT 로 바꿀 수 있음
 MFA_MODEL = {"en": "english_mfa", "ja": "japanese_mfa"}
 
 
+def _mfa_dir() -> Path:
+    return Path(os.environ["ONMAL_MFA_ROOT"]) if os.environ.get("ONMAL_MFA_ROOT") else MFA_REAL
+
+
 def mfa_ready() -> bool:
-    return (MFA_ROOT / "envs" / "mfa" / "python.exe").exists() and (MFA_ROOT / "mfa_data" / "pretrained_models").exists()
+    d = _mfa_dir()
+    return (d / "envs" / "mfa" / "python.exe").exists() and (d / "mfa_data" / "pretrained_models").exists()
+
+
+def _ascii_home() -> Path:
+    """한글이 없는 실제 폴더(연결 폴더 아님). Kaldi 는 한글 경로를, MFA 는 연결 폴더를 거친 작업 경로를 못 쓴다(2026-12-20 실측)."""
+    for c in (os.environ.get("ProgramData", ""), paths.ROOT.anchor):
+        if c and c.isascii():
+            d = Path(c) / "StacyOnmalAI"
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                return d
+            except OSError:
+                continue
+    raise RuntimeError("MFA 에 쓸 영문 폴더를 만들 수 없습니다(C:\\ProgramData 쓰기 권한을 확인하세요).")
+
+
+def mfa_root() -> Path:
+    """MFA 를 실행할 영문 경로. 프로그램 폴더 경로가 영문이면 그대로, 한글이면 영문 연결 폴더(junction)를 자동으로 만든다.
+    다른 PC·다른 폴더로 옮겨도 설정 없이 동작한다(이름에 실제 경로의 해시를 붙여 여러 사본이 섞이지 않음, 연결 폴더는 공간을 차지하지 않음)."""
+    real = _mfa_dir().resolve()
+    if str(real).isascii():
+        return real
+    import _winapi
+    home = _ascii_home()
+    for old in home.glob("mfa_*"):      # 폴더를 옮겨 대상이 사라진 옛 연결 폴더 정리(링크만 지움)
+        if os.path.isjunction(old) and not old.exists():
+            try:
+                os.rmdir(old)
+            except OSError:
+                pass
+    link = home / ("mfa_" + hashlib.sha1(str(real).lower().encode("utf-8")).hexdigest()[:10])
+    if os.path.lexists(link):
+        try:
+            if Path(os.path.realpath(link)) == real:
+                return link
+        except OSError:
+            pass
+        os.rmdir(link)                  # 다른 곳(옮기기 전 위치)을 가리키는 연결 폴더만 지움 — 대상 폴더 안 파일은 그대로
+    _winapi.CreateJunction(str(real), str(link))
+    return link
+
+
+def _fix_mfa_config(root: Path) -> None:
+    """MFA 설정의 작업 폴더(temporary_directory)를 지금 위치로(설치한 PC 의 절대 경로가 들어 있음)."""
+    f = root / "mfa_data" / "global_config.yaml"
+    if f.exists():
+        t = f.read_text(encoding="utf-8")
+        new = re.sub(r"(?m)^temporary_directory:.*$", lambda m: f"temporary_directory: {root / 'mfa_data'}", t)
+        if new != t:
+            f.write_text(new, encoding="utf-8")
 
 
 def speech_spans(wav: np.ndarray) -> list[tuple[float, float]]:
@@ -109,12 +164,16 @@ class MFAAligner:
 
     def __init__(self, device: str = "auto"):
         if not mfa_ready():
-            raise RuntimeError(f"MFA 가 설치되어 있지 않습니다({MFA_ROOT}).")
+            raise RuntimeError(f"MFA 가 설치되어 있지 않습니다({_mfa_dir()}).")
 
     def align_many(self, jobs: list[tuple[np.ndarray, str]], lang: str, cancelled=lambda: False):
         import soundfile as sf
         # 시스템 임시 폴더(실제 영문 경로). MFA 는 연결 폴더(junction)를 거친 경로를 '없음'으로 판단함(2026-12-20 실측)
-        base = tempfile.gettempdir() if tempfile.gettempdir().isascii() else str(MFA_ROOT)
+        MFA_ROOT = mfa_root()
+        _fix_mfa_config(MFA_ROOT)
+        # 사용자 이름이 한글이면 임시 폴더도 한글 → 영문 실제 폴더를 대신 씀
+        base = tempfile.gettempdir() if tempfile.gettempdir().isascii() else str(_ascii_home() / "tmp")
+        Path(base).mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix="onmal_mfa_", dir=base))
         try:
             corpus, out = tmp / "c" / "spk", tmp / "o"

@@ -1,10 +1,13 @@
-"""맞춤 학습(LoRA) 환경 만들기: tools/train/venv(약 4.7GB) + llama.cpp b13171 변환 스크립트. runtime 과 분리(transformers 버전이 다름).
+"""맞춤 학습(LoRA) 환경 만들기: tools/train/python(약 4.7GB) + llama.cpp b13171 변환 스크립트. runtime 과 분리(transformers 버전이 다름).
+- tools/train/python 은 runtime 의 내장형 파이썬 3.12 를 복사해 만든다 → 시스템 파이썬 없이, 폴더째 다른 PC 로 옮겨도 동작(venv 는 만든 PC 의 파이썬에 묶임).
+- 패키지는 이 스크립트를 실행한 파이썬 3.12 의 pip 로 그 안에 설치(--target).
 실행: py -3.12 installer\\setup_train.py [대상 폴더(기본 tools/train)]
 - 이미 있으면 건너뜀. 내려받기 임시 파일은 작업 폴더 cache/pip 에(C 드라이브 여유가 적은 PC 대비).
 - 2026-12-20 이 PC 에서 이 버전으로 Hy-MT3 7B·Gemma 4 12B 학습 실측(작업기록 lora_bench/비교표.md)."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -23,15 +26,26 @@ def run(cmd, env):
 
 
 def main(dst: Path) -> None:
-    py = dst / "venv" / "Scripts" / "python.exe"
+    if sys.version_info[:2] != (3, 12):
+        sys.exit("파이썬 3.12 로 실행하세요(py -3.12). 패키지가 runtime 의 파이썬 3.12 와 맞아야 합니다.")
+    home = dst / "python"
+    py = home / "python.exe"
+    site = home / "Lib" / "site-packages"
     cache = ROOT / "cache" / "pip"
     cache.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PIP_CACHE_DIR": str(cache), "TMP": str(cache), "TEMP": str(cache), "PYTHONUTF8": "1"}
     if not py.exists():
-        run([sys.executable, "-m", "venv", str(dst / "venv")], env)
-        run([py, "-m", "pip", "install", "-q", "--upgrade", "pip"], env)
-        run([py, "-m", "pip", "install", "-q", "torch==2.11.0", "--index-url", "https://download.pytorch.org/whl/cu128"], env)
-        run([py, "-m", "pip", "install", "-q", *PKGS], env)
+        site.mkdir(parents=True)
+        for f in (ROOT / "runtime").iterdir():            # 파이썬 본체만(runtime 의 패키지는 넣지 않음)
+            if f.is_file() and f.name != "python312._pth":
+                shutil.copy2(f, home / f.name)
+        # ..\..\.. = 프로그램 폴더(onmal), ..\llama.cpp-<TAG> = 변환 스크립트의 conversion 패키지.
+        # 내장형 파이썬은 PYTHONPATH 도, 실행한 스크립트의 폴더도 검색하지 않으므로 여기서 정한다
+        (home / "python312._pth").write_text(f"python312.zip\n.\nLib\\site-packages\n..\\..\\..\n..\\llama.cpp-{TAG}\nimport site\n",
+                                             encoding="utf-8")
+        pip = [sys.executable, "-m", "pip", "install", "-q", "--target", str(site)]
+        run([*pip, "torch==2.11.0", "--index-url", "https://download.pytorch.org/whl/cu128"], env)
+        run([*pip, *PKGS], env)
     else:
         print("학습 환경이 이미 있습니다:", py)
     src = dst / f"llama.cpp-{TAG}"
@@ -45,7 +59,7 @@ def main(dst: Path) -> None:
             want = [n for n in f.namelist() if n.startswith((root + "gguf-py/", root + "conversion/"))
                     or n in (root + "convert_lora_to_gguf.py", root + "convert_hf_to_gguf.py")]
             f.extractall(dst, want)
-    run([py, "-m", "pip", "install", "-q", "-e", str(src / "gguf-py")], env)
+    (site / "gguf.pth").write_text(f"..\\..\\..\\llama.cpp-{TAG}\\gguf-py\n", encoding="utf-8")   # 상대 경로(폴더째 옮겨도 동작)
     r = subprocess.run([py, "-c", "import torch, transformers, peft, bitsandbytes, gguf; print('확인:', torch.__version__, "
                         "'CUDA', torch.cuda.is_available(), transformers.__version__, peft.__version__, bitsandbytes.__version__)"],
                        env=env, capture_output=True, text=True, encoding="utf-8")
