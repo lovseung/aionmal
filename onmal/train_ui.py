@@ -124,7 +124,7 @@ class TrainDialog(QDialog):
             return
         b = lora.BASES[k]
         env, base, gguf = lora.env_ready(), lora.base_ready(k), models.installed(k)
-        self.lbl_env.setText(("✔ 학습 환경" if env else "✖ 학습 환경 없음(tools/train — 설치 방법은 사용 설명서 ‘맞춤 학습’)") + " · "
+        self.lbl_env.setText(("✔ 학습 환경" if env else "✖ 학습 환경 없음 — 프로그램 폴더에서 <code>py -3.12 installer\\setup_train.py</code> 실행(약 4.7GB, 파이썬 3.12 필요)") + " · "
                              + ("✔ 학습용 원본" if base else f"✖ 학습용 원본 없음({b['size']}, {b['license']})") + " · "
                              + ("✔ 번역 모델" if gguf else "✖ 번역 모델 없음(‘모델’ 창에서 받기)"))
         self.b_get.setVisible(env and not base)

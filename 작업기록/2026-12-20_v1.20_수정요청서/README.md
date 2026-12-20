@@ -67,4 +67,6 @@
 
 ## 이어서 할 일
 3. (F2 끝) 실제 사용자 수정 데이터가 쌓이면 학습 효과 다시 확인.
+4. **Portable 다시 만들기(사용자 결정 필요)**: `dist/Portable/StacyOnmalAI_v1.19_Portable_Full` 은 1.19 그대로. 1.20 이후 런타임 패키지 4개(omegaconf·punctuators·sentencepiece·sherpa_onnx)와 인식 모델 4개가 늘어 소스만 덮어쓰면 실행이 깨질 수 있어 덮어쓰지 않음. 전부 포함 빌드(약 93GB+)는 G 드라이브 남은 공간 76GB(2026-12-21)로 불가. 방법: 기본 묶음(약 31GB)으로 빌드하거나, 1.19 Portable 을 다른 디스크로 옮긴 뒤 전부 포함 빌드.
+5. 작업 폴더 이름에 날짜 붙이기: 이번에도 미룸. 이름을 바꾸면 `G:\StacyOnmalAI_MFA` 연결 폴더(절대 경로)와 학습 환경의 gguf 편집 설치(절대 경로)가 깨지므로, 바꿀 때 둘을 다시 만들어야 함(연결 폴더 `mklink /J`, `tools/train/venv/Scripts/python -m pip install -e tools/train/llama.cpp-b13171/gguf-py`).
 4. 마지막: 처음 쓰는 사람 관점 사용성 점검, Portable 갱신·폴더 이름, 최종 보고.
