@@ -187,7 +187,7 @@ class LlamaServer:
     GEN = {"temperature": 0.2, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05}   # 7B 카드 권장값, 온도만 낮춤
 
     def __init__(self, model: Path, gpu_layers: int | None = 99, ctx: int = 4096, gen: dict | None = None, system: str = "",
-                 parallel: int = PARALLEL, think: bool = False):
+                 parallel: int = PARALLEL, think: bool = False, lora: str = ""):
         """think=True: 생각 모드(답 전에 추론, THINK_BUDGET 토큰까지). gpu_layers=None: --fit on 으로 그래픽 메모리에 맞게 GPU/CPU 분담을 자동 조절(30B MoE, 18GB > 12GB)."""
         # 서버는 cwd=bin/llama 로 뜨므로 상대 경로면 모델을 못 찾는다 → 절대 경로로
         self.model, self.gpu_layers, self.ctx = Path(model).resolve(), gpu_layers, ctx
@@ -195,6 +195,7 @@ class LlamaServer:
         self.system = system
         self.parallel = parallel
         self.think = think
+        self.lora = str(Path(lora).resolve()) if lora else ""      # 맞춤 학습 어댑터(GGUF). 원본 모델 파일은 그대로 두고 실행할 때만 덧붙임
         self.proc: subprocess.Popen | None = None
         self.port = 0
 
@@ -216,7 +217,8 @@ class LlamaServer:
             [str(LLAMA), "-m", str(self.model), "--host", "127.0.0.1", "--port", str(self.port),
              *(["--fit", "on"] if self.gpu_layers is None else ["-ngl", str(self.gpu_layers)]),
              "-c", str(self.ctx), "-np", str(self.parallel), "--no-webui",
-             *(["--reasoning-budget", str(THINK_BUDGET)] if self.think else [])],
+             *(["--reasoning-budget", str(THINK_BUDGET)] if self.think else []),
+             *(["--lora", self.lora] if self.lora else [])],
             stdout=log, stderr=subprocess.STDOUT, creationflags=NOWIN, cwd=str(LLAMA.parent))
         t0 = time.time()
         while time.time() - t0 < timeout:

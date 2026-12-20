@@ -98,9 +98,11 @@ def run(job: dict) -> dict:
         if job.get("way"):      # 번역 방식이 1차 '자연스럽게' 지시를 정함(원문 충실 = 뺌)
             job["mt_opts"] = {**(job.get("mt_opts") or {}), "polish": job["way"] != "faithful"}
         think = bool(job.get("think")) and model_info.supports_think(job.get("mt_key") or "")
+        lora_file = job.get("lora") or ""
         with LlamaServer(Path(job["mt_model"]), gpu_layers=layers, gen=m.get("gen"),
-                         system=SYSTEM_LLM if m.get("engine") == "llm" else "", think=think) as srv:
-            emit(t="log", msg=f"번역 모델 로딩 {time.time() - t0:.1f}초" + (" · 생각 모드 켬(느림)" if think else ""))
+                         system=SYSTEM_LLM if m.get("engine") == "llm" else "", think=think, lora=lora_file) as srv:
+            emit(t="log", msg=f"번역 모델 로딩 {time.time() - t0:.1f}초" + (" · 생각 모드 켬(느림)" if think else "")
+                 + (f" · 맞춤 학습 결과 붙임: {Path(lora_file).parent.name}" if lora_file else ""))
             emit(t="stage", stage="mt")
             t0 = time.time()
             before = [s.get("tr_raw") for s in result["segments"]]
@@ -109,6 +111,7 @@ def run(job: dict) -> dict:
                                cancelled=stopped, opts=job.get("mt_opts"), only=only)
         way0 = job.get("way") or "natural"
         meta = {"model": job.get("mt_key") or "", "way": way0, "think": think,      # 사용자 수정 데이터에 남길 번역 설정
+                "lora": Path(lora_file).parent.name if lora_file else "",
                 "refine": (job.get("refine_key") or "") if way0 == "natural_ctx" or (way0 == "natural" and job.get("refine")) else ""}
         for s, b in zip(result["segments"], before):
             if s.get("tr_raw") is not None and (s.get("tr_raw") != b or "mt" not in s):

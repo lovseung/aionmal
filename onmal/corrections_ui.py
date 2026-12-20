@@ -71,6 +71,7 @@ class CorrectionsDialog(QDialog):
         btn("불러오기…", "내보낸 파일·백업을 지금 기록에 합칩니다(같은 줄은 더 최근에 고친 쪽). 먼저 자동 백업합니다.", self.import_)
         btn("지금 백업", "기록 파일을 백업 폴더에 날짜·시각 이름으로 복사", self.backup)
         btn("백업 폴더 열기", "백업 파일이 있는 폴더를 탐색기로 엽니다", self.open_backup)
+        btn("맞춤 학습…", "승인한 기록으로 번역 모델을 내 말투에 맞춥니다(LoRA)", self.open_train)
         btn("닫기", "", self.accept)
         lay.addLayout(row)
         self.fill()
@@ -143,6 +144,10 @@ class CorrectionsDialog(QDialog):
     def backup(self):
         dst = C.backup()
         QMessageBox.information(self, "백업", f"백업했습니다.\n{dst}" if dst else "아직 기록이 없습니다.")
+
+    def open_train(self):
+        from .train_ui import TrainDialog
+        TrainDialog(self.win).exec()
 
     def open_backup(self):
         d = C.backup_dir()

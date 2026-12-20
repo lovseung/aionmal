@@ -70,6 +70,7 @@ def collect(name: str, segs: list[dict], lang: str, tgt: str) -> list[dict]:
         out.append({"id": key(sl, tgt, s["text"], ai), "status": "new", "lang": sl, "tgt": tgt or "",
                     "src": s["text"], "ai": ai, "nat": s.get("tr_nat") or "", "final": final,
                     "model": m.get("model", ""), "way": m.get("way", ""), "refine": m.get("refine", ""), "think": bool(m.get("think")),
+                    "lora": m.get("lora", ""),
                     "context": {"prev": [x.get("text", "") for x in segs[max(0, i - CTX_PREV):i]],
                                 "next": [x.get("text", "") for x in segs[i + 1:i + 1 + CTX_NEXT]]},
                     "file": name, "row": i + 1, "start": s.get("start"), "created": now, "updated": now, "app": VERSION})
