@@ -38,7 +38,7 @@ LANGS = [("ko", "한국어"), ("ja", "일본어"), ("zh", "중국어"), ("en", "
          ("de", "독일어"), ("ru", "러시아어"), ("pt", "포르투갈어"), ("it", "이탈리아어"), ("vi", "베트남어"), ("th", "태국어"),
          ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어"), ("tr", "터키어")]
 LANG_NAME = dict(LANGS)
-STAGE_NAME = {"paused": "일시정지됨", "extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "diar": "화자 분리", "mt_load": "번역 모델 불러오는 중", "mt": "번역", "nat_load": "자연화 모델 불러오는 중", "nat": "2차 자연화"}
+STAGE_NAME = {"paused": "일시정지됨", "extract": "음성 추출", "asr": "음성 인식", "align": "시각 정렬", "diar": "화자 분리", "mt_load": "번역 모델 불러오는 중", "mt": "번역", "nat_load": "자연화 모델 불러오는 중", "nat": "2차 자연화", "sync": "싱크 정렬", "split": "긴 번역 나누기"}
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 DARK = {"bg": "#14161C", "panel": "#1B1E27", "line": "#2A2E3A", "btn": "#2A2E3A", "btnh": "#343947", "btnl": "#353A49",
@@ -1097,7 +1097,7 @@ class Main(QMainWindow):
         self.mid_split.setStretchFactor(1, 0)
         self.default_layout()
 
-        for seq, fn in (("Ctrl+O", self.pick_files), ("Ctrl+R", lambda: self.start("asr")), ("Ctrl+T", lambda: self.start("mt")), ("Ctrl+Shift+T", self.translate_sel),
+        for seq, fn in (("Ctrl+O", self.pick_files), ("Ctrl+R", lambda: self.start("asr")), ("Ctrl+T", lambda: self.start("mt")), ("Ctrl+Shift+T", self.translate_sel), ("Ctrl+Shift+Y", lambda: self.start_sync(self.sel_rows() or None)),
                         ("Ctrl+Return", lambda: self.start("all")), ("Escape", self.cancel), ("Ctrl+M", self.open_models),
                         ("Ctrl+S", lambda: self.save_all(self.cur, ask=True)), ("F1", self.open_help),
                         ("Ctrl+P", self.toggle_pause), ("Ctrl+[", lambda: self.mark_sel(True)),
@@ -1721,6 +1721,10 @@ class Main(QMainWindow):
         m.addAction("이 줄 반복 재생   (Ctrl+L)", self.loop_row).setEnabled(r >= 0)
         m.addAction("반복 재생 끄기", self.loop_off).setEnabled(self.player.loop is not None)
         m.addAction("선택한 줄 시간 이동…", lambda: self.shift_dialog(True)).setEnabled(bool(rows))
+        a = m.addAction(f"선택한 {len(rows)}줄 싱크 보정…", lambda: self.start_sync(rows))
+        a.setEnabled(bool(rows))
+        a.setToolTip("고른 줄의 원문을 원본 음성에 다시 맞춰 시작·끝 제안을 보여 줍니다. 확인 후 적용(글자는 그대로).")
+        m.addAction("원본 음성 시각으로 되돌리기", lambda: self.restore_orig(True)).setEnabled(bool(rows))
         m.addSeparator()
         a = m.addAction(f"선택한 {len(rows)}줄만 번역   (Ctrl+Shift+T)", self.translate_sel)
         a.setEnabled(bool(rows))
@@ -1728,6 +1732,51 @@ class Main(QMainWindow):
                      "한 문장이 여러 줄로 나뉘어 있으면 그 문장의 다른 줄도 함께 번역됩니다.")
         m.setToolTipsVisible(True)
         m.exec(self.table.viewport().mapToGlobal(pos))
+
+    def start_sync(self, rows: list[int] | None):
+        """싱크 보정: 줄마다 원문을 원본 음성에 강제 정렬해 시각 제안을 받는다(작업 프로세스). 결과 창에서 고른 것만 적용."""
+        if self.proc or not self.cur:
+            return
+        p, segs = self.cur, self.segs()
+        if is_sub(p):
+            QMessageBox.information(self, "싱크 보정", "싱크 보정은 영상·음성 파일이 있어야 합니다(자막 파일만 연 상태).\n"
+                                    "같은 영상 파일을 열고 ‘도구 → 자막 불러오기’로 자막을 넣은 뒤 하세요.")
+            return
+        rows = sorted(rows) if rows else list(range(len(segs)))
+        if not any((segs[r].get("text") or "").strip() for r in rows):
+            QMessageBox.information(self, "싱크 보정", "원문이 있는 줄이 없습니다. 싱크 보정은 원문(받아 적은 글)을 음성에 맞춥니다.")
+            return
+        lang = self.cb_src.currentData() or self.files[p].get("lang") or ""
+        self.sync_lang = lang
+        self.sync_res = None
+        job = {"mode": "sync", "input": p, "segments": segs, "rows": rows, "src": lang, "device": self.cb_dev.currentData(),
+               "aligner_key": self.settings.value("sync/aligner", ""), "split": bool(self.files[p].get("tgt")),
+               "split_model": self.refine_key(), "work": str(paths.CACHE / "work"),
+               "stop_file": str(paths.CACHE / "job.stop"), "pause_file": str(paths.CACHE / "job.pause")}
+        self.queue = []
+        self.run_job(job)
+
+    def open_sync(self, res: dict, rows: list[int]):
+        from .sync_ui import SyncDialog
+        self.sync_lang = self.sync_lang if getattr(self, "sync_lang", "") else (self.files[self.cur].get("lang") or "")
+        SyncDialog(self, res, rows).exec()
+
+    def restore_orig(self, selected: bool):
+        """원본 음성 시각(인식 직후 또는 첫 싱크 보정 전)으로 되돌림. 글자는 그대로, Ctrl+Z 가능."""
+        segs = self.segs()
+        rows = [r for r in (self.sel_rows() if selected else range(len(segs))) if segs[r].get("orig")]
+        rows = [r for r in rows if [segs[r]["start"], segs[r]["end"]] != segs[r]["orig"]]
+        if not rows:
+            self.log("원본 시각과 다른 줄이 없습니다(또는 원본 시각 기록이 없는 줄 — 자막을 불러온 뒤 싱크 보정 전).")
+            return
+        notes: list = []
+
+        def fn(sg, _d):
+            for r in sorted(rows, reverse=True):
+                edit.fit_timing(sg, r, *sg[r]["orig"], notes)
+        if self.apply(fn, f"원본 시각으로 되돌림 ({len(rows)}줄)", rows[0]):
+            self.fit_log(notes)
+            self.log(f"{len(rows)}줄을 원본 음성 시각으로 되돌렸습니다.")
 
     def translate_sel(self):
         """고른 줄만 번역(선택 구간 번역). 모델·번역 방식은 메인 화면 설정을 그대로 쓴다."""
@@ -2062,6 +2111,11 @@ class Main(QMainWindow):
         m.addAction("전체 시간 이동…", lambda: self.shift_dialog(False))
         m.addAction("선택한 줄 시간 이동…", lambda: self.shift_dialog(True))
         m.addAction("겹침·좁은 간격 정리(최소 간격 2프레임)", self.fix_gaps)
+        m.addSeparator()
+        m.addAction("싱크 보정 — 전체 (원본 음성에 맞춤)…", lambda: self.start_sync(None))
+        m.addAction("싱크 보정 — 선택한 줄…   Ctrl+Shift+Y (안 고르면 전체)", lambda: self.start_sync(self.sel_rows() or None))
+        m.addAction("원본 음성 시각으로 되돌리기 — 전체", lambda: self.restore_orig(False))
+        m.addAction("원본 음성 시각으로 되돌리기 — 선택한 줄", lambda: self.restore_orig(True))
         m.addSeparator()
         m.addAction("자막 불러오기 → 원문(SRT/VTT)…", lambda: self.import_subs("text"))
         m.addAction("자막 불러오기 → 번역(시간 맞춰 채움)…", lambda: self.import_subs("tr"))
@@ -2458,7 +2512,7 @@ class Main(QMainWindow):
         self.job_t0 = time.time()
         self.got_result = False
         self.set_stage("start")
-        self.log(f"시작: {Path(job['input']).name} ({ {'asr': '인식', 'mt': '번역', 'all': '인식+번역'}[job['mode']] }"
+        self.log(f"시작: {Path(job['input']).name} ({ {'asr': '인식', 'mt': '번역', 'all': '인식+번역', 'sync': '싱크 보정'}[job['mode']] }"
                  + (f" · 고른 {len(job['only'])}줄만" if job.get("only") is not None else "") + ")")
         py = Path(sys.executable)
         exe = py.with_name("python.exe") if py.with_name("python.exe").exists() else py
@@ -2509,6 +2563,9 @@ class Main(QMainWindow):
                 self.lbl_stage.setText(STAGE_NAME.get(self.stage, "준비 중") + "…")
             elif t == "stopped":
                 self.stopped = True
+            elif t == "result" and self.job["mode"] == "sync":     # 싱크 보정은 제안만 받음(자막은 창에서 고른 것만 적용)
+                self.got_result = True
+                self.sync_res = m.get("sync")
             elif t in ("partial", "result"):
                 d = self.files[self.job["input"]]
                 d["segments"] = m.get("segments", [])
@@ -2561,6 +2618,8 @@ class Main(QMainWindow):
             self.lbl_stage.setText(f"완료 · {fmt_dur(time.time() - self.job_t0)}")
             self.bar.setValue(100)
             self.lbl_eta.setText("")
+            if job["mode"] == "sync" and getattr(self, "sync_res", None) and job["input"] == self.cur:
+                QTimer.singleShot(0, lambda r=self.sync_res, rows=job["rows"]: self.open_sync(r, rows))
             if job.get("auto_save"):
                 self.save_all(job["input"], ask=False)
         else:
@@ -2569,7 +2628,7 @@ class Main(QMainWindow):
         if job and self.job_before is not None and job["input"] in self.files:
             d = self.files[job["input"]]
             if edit.snap(d) != self.job_before:                    # 인식·번역 결과도 되돌릴 수 있게(편집 기록에 한 단계로)
-                name = {"asr": "인식", "mt": "번역", "all": "인식+번역"}[job["mode"]] + (" (고른 줄)" if job.get("only") is not None else "")
+                name = {"asr": "인식", "mt": "번역", "all": "인식+번역", "sync": "싱크 보정"}[job["mode"]] + (" (고른 줄)" if job.get("only") is not None else "")
                 self.stack_for(job["input"]).push(edit.Snap(self, job["input"], self.job_before, edit.snap(d), name))
             self.mark_dirty(job["input"])
         self.job_before = None

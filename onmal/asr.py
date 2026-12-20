@@ -83,16 +83,18 @@ def split_lines(text: str, items: list[tuple[str, float, float]] | None, start: 
     max_chars = max_chars or (22 if lang in CJK_LANGS else 42)
     pos = [i for i, ch in enumerate(text) if _kept(ch)]          # 정렬 대상 글자 위치
     times: dict[int, tuple[float, float]] = {}
+    words: list[tuple[int, str, float, float]] = []              # (원문 안 첫 글자 위치, 단위, 시작, 끝) — 줄마다 'words' 로 보존
     if items:
-        units = [(re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", u)), a, b) for u, a, b in items]
+        units = [(re.sub(r"[\W_]", "", unicodedata.normalize("NFKC", u)), u, a, b) for u, a, b in items]
         k = 0
-        for u, a, b in units:
+        for u, raw, a, b in units:
             n = len(u)
             span = pos[k:k + n]
             if not span:
                 break
             for j, p in enumerate(span):                         # 한 단위 안 글자들에 시간을 나눠 준다
                 times[p] = (a + (b - a) * j / n, a + (b - a) * (j + 1) / n)
+            words.append((span[0], raw.strip(), a, b))
             k += n
     if not times and pos:                                        # 정렬 없음/실패 → 비례
         dur = (end - start) / len(pos)
@@ -127,8 +129,12 @@ def split_lines(text: str, items: list[tuple[str, float, float]] | None, start: 
             continue
         s = times[ks[0]][0] if ks else start
         e = times[ks[-1]][1] if ks else end
-        out.append({"start": round(float(s), 3), "end": round(float(max(e, s + 0.3)), 3), "text": seg_text, "lang": lang,   # numpy 값 섞임 방지
-                    "uncertain": False})
+        x = {"start": round(float(s), 3), "end": round(float(max(e, s + 0.3)), 3), "text": seg_text, "lang": lang,   # numpy 값 섞임 방지
+             "uncertain": False}
+        w = [[u, round(float(wa), 3), round(float(wb), 3)] for p0, u, wa, wb in words if a <= p0 < b and u]
+        if w:
+            x["words"] = w                                       # 원본 음성 기준 단어 시각(싱크 보정·나누기에 씀)
+        out.append(x)
     return out
 
 
