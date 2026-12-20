@@ -1,0 +1,44 @@
+{
+  "key": "qwen-asr",
+  "name": "Qwen3-ASR-1.7B",
+  "vram_base_mb": 3038,
+  "langs": {
+    "en": {
+      "metric": "WER",
+      "score_pct": 5.75,
+      "detected": "en",
+      "sec": 70.4,
+      "rtf": 0.154,
+      "lines": 140,
+      "lines_with_punct": 93,
+      "device": "cuda:0",
+      "onset_med_ms": 60,
+      "onset_p90_ms": 220,
+      "onset_within_0.2s_pct": 85.0,
+      "onset_within_0.5s_pct": 90.0,
+      "onset_mean_signed_ms": -55
+    },
+    "ja": {
+      "metric": "CER",
+      "score_pct": 7.75,
+      "detected": "ja",
+      "sec": 26.6,
+      "rtf": 0.042,
+      "lines": 107,
+      "lines_with_punct": 92,
+      "device": "cuda:0",
+      "onset_med_ms": 40,
+      "onset_p90_ms": 260,
+      "onset_within_0.2s_pct": 85.0,
+      "onset_within_0.5s_pct": 100.0,
+      "onset_mean_signed_ms": -16
+    }
+  },
+  "uncensored_en": {
+    "keep_words": 21,
+    "kept": 20,
+    "kept_pct": 95.2,
+    "asterisk_lines": 0
+  },
+  "vram_peak_mb": 8753
+}

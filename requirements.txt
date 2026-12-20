@@ -13,3 +13,6 @@ librosa
 soundfile
 faster-whisper==1.2.1
 silero-vad==6.3
+# 일본어 전용 인식(ReazonSpeech k2 = sherpa-onnx, Kotoba·ReazonSpeech 문장부호 = punctuators) — Ver 1.24
+sherpa-onnx==2.0.4
+punctuators==0.0.5

@@ -1,0 +1,23 @@
+{
+  "key": "reazon-k2",
+  "name": "ReazonSpeech k2 v2 (일본어 전용)",
+  "vram_base_mb": 2925,
+  "langs": {
+    "ja": {
+      "metric": "CER",
+      "score_pct": 7.88,
+      "detected": "ja",
+      "sec": 62.0,
+      "rtf": 0.098,
+      "lines": 123,
+      "lines_with_punct": 111,
+      "device": "cpu",
+      "onset_med_ms": 40,
+      "onset_p90_ms": 260,
+      "onset_within_0.2s_pct": 85.0,
+      "onset_within_0.5s_pct": 100.0,
+      "onset_mean_signed_ms": -18
+    }
+  },
+  "vram_peak_mb": 5253
+}

@@ -18,3 +18,11 @@ def test_think_only_on_models_that_support_it():
 def test_server_think_flag_and_budget():
     off, on = LlamaServer("x.gguf"), LlamaServer("x.gguf", think=True)
     assert off.think is False and on.think is True and THINK_BUDGET > 0
+
+
+def test_recommend_and_ja_only_point_to_real_models():
+    for lang, r in model_info.RECOMMEND.items():
+        assert models.CATALOG[r["asr"]]["kind"] == "asr" and models.CATALOG[r["mt"]]["kind"] == "mt", lang
+        assert r["asr"] not in model_info.JA_ONLY or lang == "ja"
+    assert model_info.JA_ONLY | model_info.ALIGN_OK <= {k for k, m in models.CATALOG.items() if m["kind"] == "asr"}
+    assert all("일본어 전용" in models.CATALOG[k]["name"] for k in model_info.JA_ONLY)

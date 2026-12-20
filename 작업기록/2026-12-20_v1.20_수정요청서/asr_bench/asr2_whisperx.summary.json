@@ -1,0 +1,46 @@
+{
+  "key": "whisperx",
+  "name": "WhisperX 방식 (large-v3 + 단어 시각 정렬)",
+  "vram_base_mb": 2673,
+  "langs": {
+    "en": {
+      "metric": "WER",
+      "score_pct": 6.19,
+      "detected": "en",
+      "sec": 51.8,
+      "rtf": 0.113,
+      "lines": 138,
+      "lines_with_punct": 77,
+      "device": "cuda/float16",
+      "onset_med_ms": 59,
+      "onset_p90_ms": 220,
+      "onset_within_0.2s_pct": 85.0,
+      "onset_within_0.5s_pct": 95.0,
+      "onset_mean_signed_ms": -24,
+      "aligned_segments": 136
+    },
+    "ja": {
+      "metric": "CER",
+      "score_pct": 6.17,
+      "detected": "ja",
+      "sec": 56.3,
+      "rtf": 0.089,
+      "lines": 123,
+      "lines_with_punct": 70,
+      "device": "cuda/float16",
+      "onset_med_ms": 41,
+      "onset_p90_ms": 140,
+      "onset_within_0.2s_pct": 95.0,
+      "onset_within_0.5s_pct": 95.0,
+      "onset_mean_signed_ms": 42,
+      "aligned_segments": 104
+    }
+  },
+  "uncensored_en": {
+    "keep_words": 21,
+    "kept": 20,
+    "kept_pct": 95.2,
+    "asterisk_lines": 0
+  },
+  "vram_peak_mb": 6645
+}

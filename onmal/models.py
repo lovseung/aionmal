@@ -57,6 +57,43 @@ CATALOG: dict[str, dict] = {
                   "size": "35.4GB", "license": "Apache 2.0", "fit": True,
                   "gen": {"temperature": 0.3, "top_p": 0.8, "top_k": 20, "repeat_penalty": 1.0},
                   "note": "Qwen4 MoE(실제 계산 3B) 검열 해제판. 제작자 측정 거부 0/50. 메모리를 많이 써서 다른 프로그램을 닫고 쓰는 것을 권함"},
+    # 2026-12-20 수정 요청서 9번: 음성 인식 모델 추가(크기·라이선스는 Hugging Face 실제 파일 기준, 2026-12-20 조회)
+    "whisper-large-v3": {"kind": "asr", "engine": "whisper", "name": "faster-whisper large-v3", "short": "Whisper large-v3",
+                         "role": "음성 인식(99개 언어, 정확도 우선)", "repo": "Systran/faster-whisper-large-v3",
+                         "dir": "faster-whisper-large-v3", "check": "model.bin", "size": "2.9GB", "license": "MIT",
+                         "note": "OpenAI Whisper large-v3 의 CTranslate2 변환판. turbo 보다 느리지만 디코더가 커서 정확도가 높은 편"},
+    "whisperx": {"kind": "asr", "engine": "whisperx", "name": "WhisperX 방식 (large-v3 + 단어 시각 정렬)", "short": "WhisperX 방식",
+                 "role": "음성 인식 + wav2vec2 단어 시각 정렬", "repo": "Systran/faster-whisper-large-v3",
+                 "dir": "faster-whisper-large-v3", "check": "model.bin", "uses": ["whisper-large-v3", "w2v-en", "w2v-ja"],
+                 "size": "2.9GB + 정렬 1.6GB", "license": "MIT / Apache 2.0",
+                 "note": "WhisperX 와 같은 순서(faster-whisper 인식 → 같은 wav2vec2 정렬 모델로 글자 시각)를 이 프로그램 안에 구현. "
+                         "whisperx 패키지는 torch 2.8 고정이라 설치하지 않음(사용자 결정 2026-12-20). 정렬은 영어·일본어만"},
+    "kotoba-whisper": {"kind": "asr", "engine": "kotoba", "name": "Kotoba-Whisper v2.1 (일본어 전용)", "short": "Kotoba v2.1",
+                       "role": "일본어 음성 인식(문장부호 자동)", "repo": "kotoba-tech/kotoba-whisper-v2.1",
+                       "dir": "kotoba-whisper-v2.1", "check": "model.safetensors",
+                       "files": ["*.json", "merges.txt", "model.safetensors", "README.md"], "uses": ["punct-47"],
+                       "size": "2.9GB", "license": "Apache 2.0",
+                       "note": "일본어 ReazonSpeech 로 증류한 Whisper(0.8B). 문장부호는 punctuators 모델로 붙임(모델 카드 방식). 시각은 Qwen3 정렬기"},
+    "reazon-k2": {"kind": "asr", "engine": "reazon", "name": "ReazonSpeech k2 v2 (일본어 전용)", "short": "ReazonSpeech k2",
+                  "role": "일본어 음성 인식(가볍고 CPU)", "repo": "reazon-research/reazonspeech-k2-v2",
+                  "dir": "reazonspeech-k2-v2", "check": "tokens.txt",
+                  "files": ["encoder-epoch-99-avg-1.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.onnx",
+                            "tokens.txt", "README.md"], "uses": ["punct-47"], "size": "0.6GB", "license": "Apache 2.0",
+                  "note": "Zipformer RNN-T(1.6억 매개변수), sherpa-onnx 로 CPU 에서 실행. 구간당 약 30초까지(말소리 구간으로 나눠 넣음)"},
+    "w2v-en": {"kind": "align", "name": "wav2vec2-base-960h (영어 정렬)", "short": "정렬 영어", "role": "WhisperX 방식 영어 글자 시각",
+               "repo": "facebook/wav2vec2-base-960h", "dir": "wav2vec2-base-960h", "check": "model.safetensors",
+               "files": ["*.json", "model.safetensors", "README.md"], "size": "0.36GB", "license": "Apache 2.0",
+               "note": "WhisperX 기본 영어 정렬 모델과 같음"},
+    "w2v-ja": {"kind": "align", "name": "wav2vec2-large-xlsr-53-japanese (일본어 정렬)", "short": "정렬 일본어",
+               "role": "WhisperX 방식 일본어 글자 시각", "repo": "jonatasgrosman/wav2vec2-large-xlsr-53-japanese",
+               "dir": "wav2vec2-large-xlsr-53-japanese", "check": "pytorch_model.bin",
+               "files": ["*.json", "pytorch_model.bin", "README.md"], "size": "1.2GB", "license": "Apache 2.0",
+               "note": "WhisperX 기본 일본어 정렬 모델과 같음"},
+    "punct-47": {"kind": "punct", "name": "punct_cap_seg 47개 언어 (문장부호)", "short": "문장부호",
+                 "role": "문장부호가 없는 인식 결과에 。、？ 붙이기", "repo": "1-800-BAD-CODE/punct_cap_seg_47_language",
+                 "dir": "punct-cap-seg-47lang", "check": "punct_cap_seg_47lang.onnx",
+                 "files": ["config.yaml", "punct_cap_seg_47lang.onnx", "spe_unigram_64k_lowercase_47lang.model", "README.md"],
+                 "size": "0.22GB", "license": "Apache 2.0", "note": "Kotoba-Whisper v2.1 모델 카드가 쓰는 것과 같은 모델(pcs_47lang)"},
     "diar": {"kind": "diar", "name": "pyannote speaker-diarization-community-1", "short": "화자 분리",
              "role": "화자 구분(대화 ‘- ’ 자막)", "repo": "pyannote-community/speaker-diarization-community-1",
              "dir": "speaker-diarization-community-1", "check": "config.yaml",
@@ -94,6 +131,11 @@ def installed(key: str) -> bool:
 def download(key: str) -> Path:
     """Hugging Face 에서 받는다. 사용자 환경변수 HF_HUB_OFFLINE=1 이 있어도 이 호출에서만 끈다."""
     m = CATALOG[key]
+    for k in m.get("uses", []):                          # 함께 쓰는 모델(정렬·문장부호) 먼저. 같은 폴더를 쓰는 항목은 그쪽 받기로 대신
+        if k != key and not installed(k):
+            download(k)
+    if any(k != key and CATALOG[k]["dir"] == m["dir"] for k in m.get("uses", [])):
+        return paths.model_dir(m["dir"])
     old = os.environ.get("HF_HUB_OFFLINE")
     os.environ["HF_HUB_OFFLINE"] = "0"
     try:

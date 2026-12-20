@@ -53,8 +53,8 @@ def run(job: dict) -> dict:
         media.probe(job["input"])
         wav = media.extract_wav(job["input"], work / "audio16k.wav")
         emit(t="stage", stage="asr")
-        eng = asr.ENGINES[job.get("asr", "qwen")](**({"use_aligner": job.get("aligner", True)} if job.get("asr", "qwen") == "qwen" else {}),
-                                                   device=job.get("device", "auto"))
+        akey = job.get("asr_key") or next(k for k, m in models.CATALOG.items() if m.get("engine") == job.get("asr", "qwen"))
+        eng = asr.make_engine(akey, device=job.get("device", "auto"), use_aligner=job.get("aligner", True))
         t0 = time.time()
         segs, lang = eng.transcribe(str(wav), job.get("src"), progress=lambda s, d, n: emit(t="progress", stage=s, done=d, total=n),
                                     cancelled=stopped)
@@ -159,8 +159,19 @@ def selftest(key: str) -> dict:
             out = srv.chat(build_prompt("안녕하세요. 음성 인식 시험입니다.", "en", []))
         detail = out
     else:
-        eng = (asr.WhisperEngine() if key == "whisper-turbo" else asr.CohereEngine() if key == "cohere-asr"
-               else asr.QwenEngine(use_aligner=(key == "qwen-aligner")))
+        if kind == "punct":                     # 문장부호 모델: 부호 없는 일본어 한 줄에 부호가 붙고 글자는 그대로여야 함
+            out = asr.punctuate(["今日はいい天気ですねどこに行きますか"])[0]
+            ok = any(c in asr.PUNCT_JA for c in out)
+            emit(t="log", msg=f"자체 점검 {m['name']}: {'통과' if ok else '실패'} ({time.time() - t0:.0f}초) {out}")
+            if not ok:
+                raise RuntimeError(f"{m['name']} 자체 점검 실패: 문장부호가 붙지 않았습니다.")
+            return {"segments": [], "lang": "", "selftest": {"key": key, "ok": ok, "out": out}}
+        if kind == "align" and key != "qwen-aligner":   # WhisperX 방식 정렬 모델: 엔진 점검(whisperx)에서 함께 확인
+            key = "whisperx"
+        eng = (asr.QwenEngine(use_aligner=True) if key == "qwen-aligner" else asr.make_engine(key, use_aligner=False)
+               if models.CATALOG[key]["engine"] == "qwen" else asr.make_engine(key))
+        if key in ("kotoba-whisper", "reazon-k2"):
+            wav = str(paths.ROOT / "onmal" / "assets" / "selftest_ja.wav") if (paths.ROOT / "onmal" / "assets" / "selftest_ja.wav").exists() else wav
         segs, lang = eng.transcribe(wav, None)
         out = " ".join(s.get("text", "") for s in segs)
         detail = f"[{lang}] {out} / 구간 {len(segs)}개 {[(s['start'], s['end']) for s in segs]}"
