@@ -385,7 +385,7 @@ def translate_segments(server: LlamaServer, segs: list[dict], target: str, conte
             flag = "출력 한도에 닿음(잘렸을 수 있음)"
         for i, part in zip(g, split_proportional(out, [len(t) for t in lines], target in NOSPACE)):
             segs[i]["tr"], segs[i]["tr_flag"] = (strip_period(part) if o["no_period"] else part), flag
-            segs[i].pop("tr_raw", None)                    # 새 1차 번역이므로 지난 자연화 기록은 버린다
+            segs[i]["tr_raw"] = segs[i]["tr"]              # AI 최초 번역(사용자 수정 데이터의 기준). 새 1차 번역이므로 지난 자연화 기록은 버린다
             segs[i].pop("tr_nat", None)
 
     done_lines = 0
