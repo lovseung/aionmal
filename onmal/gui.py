@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyledItemDelegate,
                                QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from . import corrections, edit, lora, media, models, paths, prompt_ui, subtitle, update
+from . import corrections, edit, hw, lora, media, models, paths, prompt_ui, subtitle, update
 from .editpanel import EditPanel, passes
 from . import model_info
 from .help import HelpDialog
@@ -704,6 +704,9 @@ class Main(QMainWindow):
         self.refresh_choices()
         self.update_buttons()
         self.log(f"{APP_NAME} {VERSION} 시작. 데이터 폴더: {paths.DATA}")
+        self.log(hw.summary())                                   # 다른 PC 로 옮겨도 그 PC 에 맞게 처리한다는 것을 처음에 알림
+        self._fit_told = set()
+        QTimer.singleShot(0, self.tell_fit)
         QTimer.singleShot(600, self.first_run_check)
 
     def first_run_check(self):
@@ -910,6 +913,7 @@ class Main(QMainWindow):
         self.cb_src.currentIndexChanged.connect(self.update_asr_hint)
         self.cb_mt.currentIndexChanged.connect(self.update_chips)
         self.cb_mt.currentIndexChanged.connect(self.update_think)
+        self.cb_mt.currentIndexChanged.connect(self.tell_fit)
         sl.addStretch()
         self.left_split.addWidget(sc)
         self.split.addWidget(left)
@@ -1256,6 +1260,16 @@ class Main(QMainWindow):
         cand += [models.DEFAULT_MT] + [k for k, m in models.CATALOG.items() if m.get("engine") == "llm"]
         return next((k for k in cand if k in models.CATALOG and models.installed(k)), "")
 
+    def tell_fit(self, *_):
+        """고른 번역 모델이 이 PC 의 그래픽 메모리에 안 들어가면 한 번 알림(자동으로 CPU 와 나눠 실음)."""
+        key = self.cb_mt.currentData()
+        if not hasattr(self, "_fit_told") or key not in models.CATALOG or key in self._fit_told:
+            return
+        self._fit_told.add(key)
+        note = hw.fit_note(hw.size_gb(models.CATALOG[key].get("size", "")))
+        if note:
+            self.log(f"번역 모델 {models.CATALOG[key]['short']}: {note}")
+
     def update_think(self):
         self.ck_think.setEnabled(model_info.supports_think(self.cb_mt.currentData() or ""))
 
@@ -1284,7 +1298,8 @@ class Main(QMainWindow):
     def update_gpu(self):
         try:
             r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
-                               capture_output=True, text=True, timeout=3, creationflags=NOWIN)
+                               capture_output=True, text=True, timeout=3, creationflags=NOWIN,
+                               env={**os.environ, "ProgramFiles": os.environ.get("ProgramFiles", r"C:\Program Files")})   # hw._gpus 와 같은 이유
             used, total = (int(x) for x in r.stdout.split("\n")[0].split(","))
             self.chip_gpu.setText(f"GPU {used / 1024:.1f}/{total / 1024:.0f}GB")
         except Exception:  # noqa: BLE001

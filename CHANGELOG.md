@@ -1,5 +1,17 @@
 # 변경 내역 — Stacy Onmal AI
 
+## Ver 1.28 (2026-12-21)
+### 통합 Portable — 다른 PC 로 복사해도 설정 없이 동작
+- 맞춤 학습 환경을 venv(만든 PC 의 시스템 파이썬에 묶임) 대신 **내장형 파이썬 3.12.10**(`tools/train/python`, runtime 과 같은 본체)으로 바꿈. 패키지 4.7GB 는 복사 없이 옮김. 검색 경로는 `python312._pth` 의 상대 경로(프로그램 폴더·변환 스크립트), gguf 는 상대 경로 `.pth`. `installer/setup_train.py` 도 같은 구조로 만듦.
+- MFA: 고정 경로(`G:\StacyOnmalAI_MFA`) 대신 프로그램 폴더의 `tools/mfa`. 경로에 한글이 있으면(Kaldi 가 못 읽음) `C:\ProgramData\StacyOnmalAI\mfa_<경로 해시>` 영문 연결 폴더를 실행 때 자동으로 만들고(옮기면 다시 만듦), MFA 설정의 작업 폴더도 자동으로 고침. 사용자 이름이 한글이라 임시 폴더가 한글인 PC 는 영문 실제 폴더를 대신 씀. 옛 연결 폴더는 지움.
+- 하드웨어 자동 감지(`onmal/hw.py`): CPU·RAM·NVIDIA 그래픽 카드·그래픽 메모리·드라이버. 시작할 때 작업 기록에 적고, 그래픽 메모리보다 큰 번역 모델을 고르면 CPU 와 나눠 싣는다고 알림, 드라이버가 570 미만이면 업데이트 안내, GPU 가 없으면 CPU 처리 안내. 맞춤 학습은 NVIDIA·드라이버·그래픽 메모리(Hy-MT3 7B 8GB, Gemma 4 12B 12GB, 실측 기준)가 안 되면 시작 단추를 끄고 이유를 보여 줌. `CUDA_VISIBLE_DEVICES` 로 GPU 를 끈 경우도 PyTorch·llama.cpp 와 같게 판단.
+- 학습 결과 선택은 설정에 이름만 저장(예전 절대 경로가 사라졌으면 같은 이름 결과를 찾음). '이어서 학습'은 학습 조건은 그대로, 경로만 지금 폴더 기준으로 다시 씀 → 폴더를 옮긴 뒤에도 이어짐.
+- 빌드: 전부 포함 판(`ONMAL_BUNDLE=all`)에 학습 환경·학습용 원본(39GB)·MFA(실행 환경·모델 자료) 포함. MFA 설치 도구(miniforge3)·MFA 임시 작업 폴더는 넣지 않음. 설명서·그림도 포함.
+- 기존 Portable 폴더를 덮어써 갱신(`StacyOnmalAI_v1.28_Portable_Full`, 152.5GB·90,506개), 중복·찌꺼기 파일은 실제 삭제(Release v1.2 와 같은 dist 사본 43개 54.2GB — GitHub Release 와 크기·SHA256 대조 후, 옛 venv 38개, pip·내려받기 캐시와 MFA 임시 폴더 593개 4.2GB).
+- 고친 문제: 환경 변수 `ProgramFiles` 가 없는 실행 환경에서 `nvidia-smi` 가 'Failed to initialize NVML' 로 실패해 GPU 를 못 찾음(실측) → 없을 때 기본값을 넣어 실행(`hw.py`·상단 GPU 표시). 폴더를 옮겨 대상이 사라진 MFA 연결 폴더는 자동 정리.
+- 시험(다른 위치·깨끗한 환경: 이 PC 전용 환경 변수·PATH 를 모두 뺌, 감시 도구로 Portable 바깥 접근 기록): 실행 파일 창 제목 1.28·하드웨어 기록, 인식+번역 전체 GPU 36줄(인식 181초·번역 모델 로딩 77초·번역 7초)·GPU 끔 36줄(인식 408초·번역 149초), MFA 3/3줄 131초, 학습 8줄 3.7분 → 변환 81MB → 전후 비교. 바깥 접근 0건. 단위 82개, 화면 시험 1.27 16·1.26 14·1.24 16·1.23 22·1.20 36·편집 68·교정 26 통과.
+- 같은 PC 의 J 드라이브로 복사해 보려 했으나 J 드라이브가 0.25GB 넘게 쓰면 '잘못된 매개 변수' 오류를 냄(파이썬으로 무작위 자료 5GB 쓰기도 같은 오류 → 프로그램이 아닌 J 드라이브 문제). 그래서 같은 G 드라이브의 다른 한글 폴더로 옮겨 시험하고, J 에 복사한 35GB 는 지움.
+
 ## Ver 1.27 (2026-12-20)
 ### 번역 맞춤 학습(QLoRA, 두 번째 요청서 F2 2·3단계)
 - 별도 학습 환경 `tools/train/venv`(runtime 과 분리: transformers 5.27.1·peft 0.22·bitsandbytes 0.51·torch 2.11 cu128) — 만들기 `installer/setup_train.py`(버전 고정, llama.cpp b13171 변환 스크립트만 풀어 씀). 학습용 원본 모델은 `models/train_base/`(Hy-MT3 7B 15GB, Gemma 4 12B 검열해제 24GB, 모두 Apache 2.0).

@@ -1,5 +1,5 @@
 """번역 맞춤 학습 창: 승인한 수정 데이터로 번역 모델에 LoRA(작은 덧붙임 파일)를 학습하고, 적용·원본으로 되돌리기·전후 비교.
-학습은 별도 학습 환경(tools/train/venv)에서 자식 프로세스로 돈다. 원본 모델은 바뀌지 않는다."""
+학습은 별도 학습 환경(tools/train/python)에서 자식 프로세스로 돈다. 원본 모델은 바뀌지 않는다."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFormLayou
                                QLineEdit, QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
-from . import corrections, lora, models, paths
+from . import hw, corrections, lora, models, paths
 from .translate import SYSTEM_LLM
 
 
@@ -124,9 +124,11 @@ class TrainDialog(QDialog):
             return
         b = lora.BASES[k]
         env, base, gguf = lora.env_ready(), lora.base_ready(k), models.installed(k)
+        hw_ok, hw_msg = hw.train_check(b["need_gb"])              # 이 PC 의 그래픽 카드로 이 모델을 학습할 수 있는지(다른 PC 로 옮겨도 자동 판단)
         self.lbl_env.setText(("✔ 학습 환경" if env else "✖ 학습 환경 없음 — 프로그램 폴더에서 <code>py -3.12 installer\\setup_train.py</code> 실행(약 4.7GB, 파이썬 3.12 필요)") + " · "
                              + ("✔ 학습용 원본" if base else f"✖ 학습용 원본 없음({b['size']}, {b['license']})") + " · "
-                             + ("✔ 번역 모델" if gguf else "✖ 번역 모델 없음(‘모델’ 창에서 받기)"))
+                             + ("✔ 번역 모델" if gguf else "✖ 번역 모델 없음(‘모델’ 창에서 받기)") + " · "
+                             + ("✔ 그래픽 카드 " if hw_ok else "✖ ") + hw_msg)
         self.b_get.setVisible(env and not base)
         ap = self.approved()
         n_en = sum(1 for r in ap if r.get("lang") == "en")
@@ -134,7 +136,7 @@ class TrainDialog(QDialog):
         self.lbl_data.setText(f"승인한 기록 {len(ap)}개(영어 {n_en} · 일본어 {n_ja} · 그 밖 {len(ap) - n_en - n_ja}) → 한국어"
                               + ("  ⚠ 너무 적습니다(권장 100개 이상)" if len(ap) < 30 else ""))
         busy = self.proc is not None
-        ready = env and base and gguf
+        ready = env and base and gguf and hw_ok
         self.b_start.setEnabled(ready and not busy and len(ap) >= 2)
         self.b_resume.setEnabled(ready and not busy and bool(lora.unfinished(k)))
         self.b_stop.setEnabled(busy and self.mode == "train")
@@ -261,8 +263,10 @@ class TrainDialog(QDialog):
                "lr": 2e-4, "rank": 16, "max_len": 512, "accum": 4, "save_every": 10, "stop_file": str(stop), "opts": {"polish": True},
                "system": SYSTEM_LLM if models.CATALOG[k].get("engine") == "llm" else ""}
         jf = out / "job.json"
-        if not (resume and jf.exists()):
-            jf.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+        if resume and jf.exists():           # 학습 조건은 처음 값 그대로, 경로만 지금 폴더 기준으로(폴더를 옮긴 뒤 이어서 해도 동작)
+            old = json.loads(jf.read_text(encoding="utf-8"))
+            job.update({x: old[x] for x in ("tgt", "epochs", "lr", "rank", "max_len", "accum", "save_every", "opts", "system") if x in old})
+        jf.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
         self.lbl_prog.setText("학습 준비 중(원본 모델 불러오는 중)…")
         self.bar.setRange(0, 0)
         self.run("train", lora.TRAIN_PY, ["-m", "onmal.lora_train", str(jf)])
@@ -290,12 +294,12 @@ class TrainDialog(QDialog):
         if not a["gguf"]:
             QMessageBox.information(self, "맞춤 학습", "이 결과는 번역용 파일로 바뀌지 않았습니다(학습이 중간에 끝남). 다시 학습하세요.")
             return
-        self.win.settings.setValue(f"lora/{self.key()}", str(a["gguf"]))
+        lora.set_active(self.win.settings, self.key(), a["gguf"])
         self.win.log(f"이제 {models.CATALOG[self.key()]['short']} 로 번역할 때 맞춤 학습 결과 ‘{a['name']}’ 를 덧붙입니다.")
         self.refresh()
 
     def restore(self):
-        self.win.settings.setValue(f"lora/{self.key()}", "")
+        lora.set_active(self.win.settings, self.key(), "")
         self.win.log(f"{models.CATALOG[self.key()]['short']}: 원본 모델로 되돌렸습니다(학습 결과 파일은 그대로 있음).")
         self.refresh()
 

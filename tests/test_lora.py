@@ -9,6 +9,9 @@ class FakeSettings(dict):
     def value(self, k, d=""):
         return self.get(k, d)
 
+    def setValue(self, k, v):
+        self[k] = v
+
 
 def test_examples_use_only_approved_and_same_prompt(tmp_path):
     recs = [{"status": "ok", "lang": "en", "tgt": "ko", "src": "Hi.", "final": "안녕하세요.", "context": {"prev": ["Yo."]}},
@@ -46,6 +49,10 @@ def test_adapters_unfinished_active_and_base_ready(tmp_path, monkeypatch):
     assert lora.active(s, "hy-mt3-7b") == old / "adapter.gguf"
     s["lora/hy-mt3-7b"] = str(tmp_path / "지워진.gguf")
     assert lora.active(s, "hy-mt3-7b") is None                     # 파일이 사라지면 원본 모델로
+    lora.set_active(s, "hy-mt3-7b", old / "adapter.gguf")
+    assert s["lora/hy-mt3-7b"] == "옛 결과" and lora.active(s, "hy-mt3-7b") == old / "adapter.gguf"   # 이름만 저장
+    s["lora/hy-mt3-7b"] = r"Z:\옮기기 전 폴더\models\lora\hy-mt3-7b\옛 결과\adapter.gguf"
+    assert lora.active(s, "hy-mt3-7b") == old / "adapter.gguf"     # 예전 절대 경로 → 옮긴 폴더에서 같은 이름 결과
     b = lora.base_dir("hy-mt3-7b")
     b.mkdir(parents=True)
     (b / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"a": "m1.safetensors", "b": "m2.safetensors"}}), encoding="utf-8")

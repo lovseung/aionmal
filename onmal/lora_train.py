@@ -1,5 +1,5 @@
-"""번역 모델 맞춤 학습(QLoRA) — 별도 학습 환경(tools/train/venv)에서만 실행한다(runtime 의 transformers 고정판과 분리).
-실행: tools\\train\\venv\\Scripts\\python.exe -m onmal.lora_train <job.json>
+"""번역 모델 맞춤 학습(QLoRA) — 별도 학습 환경(tools/train/python)에서만 실행한다(runtime 의 transformers 고정판과 분리).
+실행: tools\\train\\python\\python.exe -m onmal.lora_train <job.json>
 job: {"base": 원본(비양자화) 모델 폴더, "data": 수정 데이터 jsonl(승인 기록), "out": 어댑터 폴더, "tgt": "ko",
       "epochs": 3, "lr": 2e-4, "rank": 16, "max_len": 512, "accum": 4, "save_every": 20, "stop_file": 경로, "opts": 번역 설정}
 원본 모델은 읽기만 하고, 결과는 out 안에 어댑터(LoRA)로만 저장한다. stop_file 이 생기면 체크포인트를 남기고 멈춘다(다음에 이어서).

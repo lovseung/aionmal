@@ -66,7 +66,7 @@ try:
     dlg = train_ui.TrainDialog(w)
     dlg.show()
     wait(300)
-    ok("준비 상태: 학습 환경·원본·번역 모델 모두 ✔", dlg.lbl_env.text().count("✔") == 3, dlg.lbl_env.text())
+    ok("준비 상태: 학습 환경·원본·번역 모델·그래픽 카드 모두 ✔", dlg.lbl_env.text().count("✔") == 4, dlg.lbl_env.text())   # 1.28: 그래픽 카드 확인 추가
     ok("학습 자료: 승인 12개", "승인한 기록 12개" in dlg.lbl_data.text(), dlg.lbl_data.text())
     ok("처음엔 원본 모델 사용", "원본 모델" in dlg.lbl_active.text())
     dlg.ed_name.setText("화면시험")
@@ -90,7 +90,7 @@ try:
     ok("결과 목록에 표시", dlg.table.rowCount() == 1 and "화면시험" in dlg.table.item(0, 0).text())
     dlg.table.selectRow(0)
     dlg.use()
-    ok("이 결과로 번역 → 설정에 기록·표시", w.settings.value("lora/hy-mt3-7b") == str(ads[0]["gguf"]) and "화면시험" in dlg.lbl_active.text())
+    ok("이 결과로 번역 → 설정에 기록·표시", w.settings.value("lora/hy-mt3-7b") == ads[0]["gguf"].parent.name and "화면시험" in dlg.lbl_active.text())
     w.cb_mt.setCurrentIndex(w.cb_mt.findData("hy-mt3-7b"))
     w.cb_tgt.setCurrentIndex(w.cb_tgt.findData("ko"))
     w.files[w.cur]["segments"] = [{"start": 0, "end": 1, "text": "Hi.", "lang": "en", "tr": ""}]
