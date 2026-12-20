@@ -351,10 +351,16 @@ def max_tokens_for(src: str) -> int:
 
 
 def translate_segments(server: LlamaServer, segs: list[dict], target: str, context_lines: int = 3,
-                       progress=None, cancelled=lambda: False, opts: dict | None = None, parallel: int | None = None) -> None:
+                       progress=None, cancelled=lambda: False, opts: dict | None = None, parallel: int | None = None,
+                       only=None) -> None:
     """segs 각각에 'tr'(번역)과 'tr_flag'(의심 사유)를 채운다. 원문 'text' 는 건드리지 않는다.
-    한 문장이 여러 줄로 나뉜 경우 문장 전체를 한 번 번역하고 줄 길이 비율로 나눠 담는다."""
+    한 문장이 여러 줄로 나뉜 경우 문장 전체를 한 번 번역하고 줄 길이 비율로 나눠 담는다.
+    only: 줄 번호 모음이면 그 줄이 든 문장만 번역한다(선택 구간 번역). 앞 대사 문맥은 전체 원문에서 가져온다."""
     groups = sentence_groups(segs)
+    if only is not None:
+        only = set(only)
+        groups = [g for g in groups if only.intersection(g)]       # 문장 일부만 골라도 문장 전체를 번역(줄 나눔 비율이 맞게)
+    total = sum(len(g) for g in groups)
     o = {**DEFAULT_OPTS, **(opts or {})}
     n_par = max(1, parallel or getattr(server, "parallel", 1))
 
@@ -379,6 +385,8 @@ def translate_segments(server: LlamaServer, segs: list[dict], target: str, conte
             flag = "출력 한도에 닿음(잘렸을 수 있음)"
         for i, part in zip(g, split_proportional(out, [len(t) for t in lines], target in NOSPACE)):
             segs[i]["tr"], segs[i]["tr_flag"] = (strip_period(part) if o["no_period"] else part), flag
+            segs[i].pop("tr_raw", None)                    # 새 1차 번역이므로 지난 자연화 기록은 버린다
+            segs[i].pop("tr_nat", None)
 
     done_lines = 0
     with ThreadPoolExecutor(n_par) as ex:
@@ -398,7 +406,7 @@ def translate_segments(server: LlamaServer, segs: list[dict], target: str, conte
                 f.result()                                            # 번역 중 오류는 그대로 올린다
                 done_lines += len(g)
                 if progress:
-                    progress(done_lines, len(segs))
+                    progress(done_lines, total)
             if cancelled():
                 for f in list(pending):                               # 이미 보낸 묶음은 끝까지 받는다(반쯤 쓴 줄이 없게)
                     f.result()

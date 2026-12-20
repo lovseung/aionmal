@@ -998,7 +998,8 @@ class Main(QMainWindow):
         self.b_asr = QPushButton("인식")
         self.b_asr.setToolTip("선택한 파일의 음성을 원문 텍스트로 바꿉니다(Ctrl+R). 다시 누르면 다시 인식합니다.")
         self.b_mt = QPushButton("번역")
-        self.b_mt.setToolTip("가운데 표의 원문(고친 내용 포함)을 번역합니다(Ctrl+T). 원문은 바뀌지 않습니다.")
+        self.b_mt.setToolTip("가운데 표의 원문(고친 내용 포함)을 번역합니다(Ctrl+T). 원문은 바뀌지 않습니다.\n"
+                             "일부 줄만 다시 번역하려면 표에서 줄을 고른 뒤 오른쪽 클릭 → ‘선택한 줄만 번역’(Ctrl+Shift+T).")
         self.b_all = QPushButton("인식 + 번역")
         self.b_all.setObjectName("primary")
         self.b_all.setToolTip("선택한 파일을 인식하고 바로 번역합니다(Ctrl+Enter).")
@@ -1082,7 +1083,7 @@ class Main(QMainWindow):
         self.mid_split.setStretchFactor(1, 0)
         self.default_layout()
 
-        for seq, fn in (("Ctrl+O", self.pick_files), ("Ctrl+R", lambda: self.start("asr")), ("Ctrl+T", lambda: self.start("mt")),
+        for seq, fn in (("Ctrl+O", self.pick_files), ("Ctrl+R", lambda: self.start("asr")), ("Ctrl+T", lambda: self.start("mt")), ("Ctrl+Shift+T", self.translate_sel),
                         ("Ctrl+Return", lambda: self.start("all")), ("Escape", self.cancel), ("Ctrl+M", self.open_models),
                         ("Ctrl+S", lambda: self.save_all(self.cur, ask=True)), ("F1", self.open_help),
                         ("Ctrl+P", self.toggle_pause), ("Ctrl+[", lambda: self.mark_sel(True)),
@@ -1455,6 +1456,15 @@ class Main(QMainWindow):
                 d[k] = before[k]
             self.log(f"편집 실패: {e}")
             return False
+        if getattr(self, "keep_rows", False) and len(d["segments"]) != len(before["segments"]):
+            for k in edit.KEYS:                              # AI 교정 창이 열려 있으면 줄 수를 바꾸지 않는다(제안의 줄 번호 보호)
+                d[k] = before[k]
+            self.log("AI 교정 창이 열려 있는 동안에는 줄 추가·삭제·나누기·합치기를 할 수 없습니다. 교정 창을 닫은 뒤 하세요.")
+            QMessageBox.information(QApplication.activeWindow() or self, "줄 수 바꾸기",
+                                    "AI 교정 창이 열려 있는 동안에는 줄을 추가·삭제·나누기·합치기 할 수 없습니다.\n"
+                                    "(교정 제안의 줄 번호가 어긋나기 때문입니다.) 교정 창을 닫은 뒤 하세요.\n\n"
+                                    "글자·시작·끝 시간 고치기는 그대로 할 수 있습니다.")
+            return False
         after = edit.snap(d)
         if after == before:
             return False
@@ -1670,7 +1680,21 @@ class Main(QMainWindow):
         m.addAction("이 줄 반복 재생   (Ctrl+L)", self.loop_row).setEnabled(r >= 0)
         m.addAction("반복 재생 끄기", self.loop_off).setEnabled(self.player.loop is not None)
         m.addAction("선택한 줄 시간 이동…", lambda: self.shift_dialog(True)).setEnabled(bool(rows))
+        m.addSeparator()
+        a = m.addAction(f"선택한 {len(rows)}줄만 번역   (Ctrl+Shift+T)", self.translate_sel)
+        a.setEnabled(bool(rows))
+        a.setToolTip("고른 줄만 다시 번역합니다. 나머지 줄의 번역과 직접 고친 내용은 그대로 둡니다.\n"
+                     "한 문장이 여러 줄로 나뉘어 있으면 그 문장의 다른 줄도 함께 번역됩니다.")
+        m.setToolTipsVisible(True)
         m.exec(self.table.viewport().mapToGlobal(pos))
+
+    def translate_sel(self):
+        """고른 줄만 번역(선택 구간 번역). 모델·번역 방식은 메인 화면 설정을 그대로 쓴다."""
+        rows = self.sel_rows()
+        if not rows:
+            QMessageBox.information(self, "선택 구간 번역", "표에서 번역할 줄을 먼저 고르세요(Shift·Ctrl 로 여러 줄).")
+            return
+        self.start("mt", only=rows)
 
     def insert_row(self, below: int):
         rows = self.sel_rows()
@@ -2333,11 +2357,13 @@ class Main(QMainWindow):
                 "mt_opts": prompt_ui.load_opts(), "stop_file": str(paths.CACHE / "job.stop"),
                 "pause_file": str(paths.CACHE / "job.pause")}
 
-    def start(self, mode: str):
+    def start(self, mode: str, only: list[int] | None = None):
         if self.proc or not self.cur:
             return
         job = self.build_job(mode, self.cur)
         if job:
+            if only is not None:
+                job["only"] = only
             self.queue = []
             self.run_job(job)
 
@@ -2387,7 +2413,8 @@ class Main(QMainWindow):
         self.job_t0 = time.time()
         self.got_result = False
         self.set_stage("start")
-        self.log(f"시작: {Path(job['input']).name} ({ {'asr': '인식', 'mt': '번역', 'all': '인식+번역'}[job['mode']] })")
+        self.log(f"시작: {Path(job['input']).name} ({ {'asr': '인식', 'mt': '번역', 'all': '인식+번역'}[job['mode']] }"
+                 + (f" · 고른 {len(job['only'])}줄만" if job.get("only") is not None else "") + ")")
         py = Path(sys.executable)
         exe = py.with_name("python.exe") if py.with_name("python.exe").exists() else py
         # 콘솔 창 숨김은 따로 지정하지 않는다: PySide6 에는 setCreateProcessArgumentsModifier 가 없고(실행 시 AttributeError, 2026-12-14 확인),
@@ -2497,7 +2524,7 @@ class Main(QMainWindow):
         if job and self.job_before is not None and job["input"] in self.files:
             d = self.files[job["input"]]
             if edit.snap(d) != self.job_before:                    # 인식·번역 결과도 되돌릴 수 있게(편집 기록에 한 단계로)
-                name = {"asr": "인식", "mt": "번역", "all": "인식+번역"}[job["mode"]]
+                name = {"asr": "인식", "mt": "번역", "all": "인식+번역"}[job["mode"]] + (" (고른 줄)" if job.get("only") is not None else "")
                 self.stack_for(job["input"]).push(edit.Snap(self, job["input"], self.job_before, edit.snap(d), name))
             self.mark_dirty(job["input"])
         self.job_before = None
