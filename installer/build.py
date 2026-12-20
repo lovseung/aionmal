@@ -26,7 +26,7 @@ PORTABLE = ROOT / "dist" / "Portable" / f"{APP_ID}_v{VERSION}_Portable{'_Full' i
 # (사용자 결정 2026-12-14: 모든 배포 패키지에 모델 포함, 설치 직후 인터넷 없이 동작).
 INCLUDE_DIRS = ["onmal", "runtime", "bin"]
 MODEL_SKIP = {"_backup", "_staging"}      # 프로그램 안 업데이트가 만드는 보관·임시 폴더는 배포에 넣지 않는다
-INCLUDE_FILES = ["README.md", "CHANGELOG.md"]
+INCLUDE_FILES = ["README.md", "CHANGELOG.md", "installer/setup_train.py"]   # 맞춤 학습 환경 만들기(설명서 6-10)
 
 
 def build_exe(dest: Path) -> Path:
@@ -54,6 +54,7 @@ def build_portable() -> None:
     for d in INCLUDE_DIRS:
         copy_tree(ROOT / d, PORTABLE / d)
     for f in INCLUDE_FILES:
+        (PORTABLE / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / f, PORTABLE / f)
     for d in ("logs", "output", "config", "cache"):
         (PORTABLE / d).mkdir(exist_ok=True)
