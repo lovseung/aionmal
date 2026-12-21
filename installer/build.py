@@ -26,7 +26,7 @@ PORTABLE = ROOT / "dist" / "Portable" / f"{APP_ID}_v{VERSION}_Portable{'_Full' i
 # (사용자 결정 2026-12-14: 모든 배포 패키지에 모델 포함, 설치 직후 인터넷 없이 동작).
 INCLUDE_DIRS = ["onmal", "runtime", "bin"]
 MODEL_SKIP = {"_backup", "_staging"}      # 프로그램 안 업데이트가 만드는 보관·임시 폴더는 배포에 넣지 않는다
-INCLUDE_FILES = ["README.md", "CHANGELOG.md", "USER_GUIDE.md", "installer/setup_train.py"]   # 맞춤 학습 환경 만들기(설명서 6-10)
+INCLUDE_FILES = ["README.md", "CHANGELOG.md", "USER_GUIDE.md", "installer/setup_train.py", "docs/번역지시문_활용가이드.pdf"]   # 맞춤 학습 환경 만들기(설명서 6-10)
 INCLUDE_DOCS = ["docs/guide_images"]
 # 전부 포함 판(ONMAL_BUNDLE=all, 개인용·GitHub 에 안 올림)에만: 맞춤 학습 환경(내장 파이썬)·학습용 원본 모델·MFA(실행 환경·모델 자료).
 # 모두 프로그램 폴더 기준 상대 경로로 동작(다른 PC 로 복사해도 설정 없이). MFA 설치 도구(miniforge3)와 MFA 임시 작업 폴더는 넣지 않는다.
