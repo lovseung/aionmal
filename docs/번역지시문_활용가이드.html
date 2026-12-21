@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Stacy Onmal AI — 번역 지시문 활용 가이드</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  :root { --ac:#e8703a; --ac2:#fdf0e9; --ink:#1f2328; --sub:#59636e; --line:#d6dbe1; --ok:#1a7f37; --okbg:#e9f6ec; --bad:#c62828; --badbg:#fdecec; --warn:#9a6700; --warnbg:#fff6dc; --blue:#0b5cad; --bluebg:#eaf2fb; }
+  * { box-sizing: border-box; }
+  body { font-family: "Malgun Gothic", "맑은 고딕", sans-serif; color: var(--ink); font-size: 10.2pt; line-height: 1.6; margin: 0; }
+  h1 { font-size: 25pt; margin: 0 0 6px; letter-spacing: -0.5px; }
+  h2 { font-size: 15pt; margin: 0 0 10px; padding: 6px 0 6px 12px; border-left: 6px solid var(--ac); background: linear-gradient(90deg, var(--ac2), #fff 70%); break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 16px 0 6px; color: #333; break-after: avoid; }
+  p { margin: 5px 0; }
+  .page { break-before: page; }
+  .num { display:inline-block; background: var(--ac); color:#fff; border-radius: 4px; padding: 0 7px; margin-right: 6px; font-size: 12pt; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 10px; font-size: 9.3pt; break-inside: auto; }
+  tr { break-inside: avoid; }
+  th { background: #f1f3f5; text-align: left; padding: 6px 7px; border: 1px solid var(--line); font-weight: bold; }
+  td { padding: 5px 7px; border: 1px solid var(--line); vertical-align: top; }
+  code, .mono { font-family: Consolas, "D2Coding", "Malgun Gothic", monospace; font-size: 8.9pt; background: #f4f5f7; padding: 1px 4px; border-radius: 3px; }
+  pre { font-family: Consolas, "Malgun Gothic", monospace; font-size: 8.1pt; line-height: 1.45; background: #f7f8fa; border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; white-space: pre-wrap; word-break: break-all; margin: 6px 0; }
+  .box { border-radius: 8px; padding: 9px 13px; margin: 9px 0; break-inside: avoid; }
+  .tip { background: var(--okbg); border: 1px solid #b7e0c0; }
+  .warn { background: var(--warnbg); border: 1px solid #f0d88a; }
+  .bad { background: var(--badbg); border: 1px solid #f3baba; }
+  .info { background: var(--bluebg); border: 1px solid #bcd6f2; }
+  .box b.t { display:block; margin-bottom: 3px; }
+  .good { color: var(--ok); font-weight: bold; }
+  .err { color: var(--bad); font-weight: bold; }
+  .wrn { color: var(--warn); font-weight: bold; }
+  .muted { color: var(--sub); font-size: 8.8pt; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; break-inside: avoid; }
+  .card h4 { margin: 0 0 4px; font-size: 10.5pt; }
+  .cover { height: 255mm; display: flex; flex-direction: column; }
+  .cover .band { background: linear-gradient(135deg, #2b2f36, #3d434d); color: #fff; border-radius: 12px; padding: 30px 30px 26px; }
+  .cover .band .kicker { color: #ffb08a; font-size: 11pt; letter-spacing: 1px; }
+  .cover .band p { color: #d8dde3; font-size: 11pt; }
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 6px 0; }
+  .steps li { counter-increment: s; position: relative; padding: 7px 10px 7px 44px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; break-inside: avoid; }
+  .steps li::before { content: counter(s); position: absolute; left: 10px; top: 7px; width: 24px; height: 24px; border-radius: 50%; background: var(--ac); color: #fff; text-align: center; line-height: 24px; font-weight: bold; }
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 10px 0; }
+  .flow .f { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 8px; text-align: center; font-size: 9pt; background: #fafbfc; }
+  .flow .ar { width: 22px; display: flex; align-items: center; justify-content: center; color: var(--ac); font-size: 15pt; }
+  .prio { display:flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+  .prio div { padding: 4px 10px; border-radius: 5px; font-size: 9.2pt; }
+  img.shot { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+  .tag { display:inline-block; font-size: 8pt; padding: 0 6px; border-radius: 10px; background: #eef0f3; color: #444; margin-left: 4px; vertical-align: middle; }
+  .tag.m { background: var(--okbg); color: var(--ok); }
+  .tpl { border: 1px dashed #c4a48f; border-radius: 8px; padding: 9px 12px; margin: 8px 0; break-inside: avoid; background: #fffdfb; }
+  .tpl h4 { margin: 0 0 5px; font-size: 10.5pt; color: #8a4b23; }
+  .tpl .lab { font-weight: bold; color: #555; font-size: 9pt; }
+  .toc a { color: var(--ink); text-decoration: none; }
+  .toc li { margin: 3px 0; }
+</style>
+</head>
+<body>
+
+<!-- ============ 표지 ============ -->
+<section class="cover">
+  <div class="band">
+    <div class="kicker">STACY ONMAL AI · Ver 1.28</div>
+    <h1>번역 지시문 활용 가이드</h1>
+    <p>처음 쓰는 사람도 바로 따라 할 수 있게 — 칸별 작성법, 실제 모델로 확인한 전후 비교, 모델별 요령, 복사해서 쓰는 템플릿</p>
+    <p class="muted" style="color:#aab3bd">2026-12-21 · 이 문서의 번역 결과는 모두 이 PC 에서 실제 모델을 돌려 얻은 것입니다(지어낸 예시 없음)</p>
+  </div>
+
+  <h3 style="margin-top:22px">한 장 요약</h3>
+  <div class="grid3">
+    <div class="card"><h4>① 관계를 적으세요</h4>“자연스럽게” 대신 <b>누가 누구에게 어떤 말투</b>인지. 호칭·존댓말이 바로 바뀝니다.</div>
+    <div class="card"><h4>② 이름·속어는 용어집</h4>고유명사, 호칭, 자주 틀리는 속어는 지시문보다 <b>용어집</b>이 확실합니다.</div>
+    <div class="card"><h4>③ 수위는 장면에 맞게</h4>기본값 ‘더 강하게’는 일상 장면에서 <b>없던 욕·엉뚱한 뜻</b>을 만듭니다. 일상은 ‘원문 그대로’.</div>
+  </div>
+
+  <h3>차례</h3>
+  <ol class="toc">
+    <li>5분 빠른 시작</li>
+    <li>번역 지시문 창 둘러보기</li>
+    <li>지시문이 모델에 전달되는 방식</li>
+    <li>칸별 작성법 — 좋은 예 / 나쁜 예</li>
+    <li>용어집 제대로 쓰기</li>
+    <li>실제 적용 전후 비교</li>
+    <li>모델별 고려할 점 (Gemma · Qwen · Hy-MT3)</li>
+    <li>함께 쓰면 좋은 설정 — 번역 방식 · 2차 자연화 · 생각 모드 · AI 교정 · 맞춤 학습</li>
+    <li>상황별 지시문 템플릿 (복사해서 쓰기)</li>
+    <li>문제 해결표 — 이런 증상이면 이렇게</li>
+    <li>자주 묻는 질문</li>
+    <li>부록 — 시험 조건, 용어 풀이</li>
+  </ol>
+  <div style="flex:1"></div>
+  <div class="box info"><b class="t">이 문서가 다루는 범위</b>프로그램의 <b>[번역 지시문 · 용어집…]</b> 창과, 번역 품질에 함께 영향을 주는 설정. 프로그램 전체 사용법은 <code>USER_GUIDE.md</code> 를 보세요.</div>
+</section>
+
+<!-- ============ 1 ============ -->
+<section class="page">
+  <h2><span class="num">1</span>5분 빠른 시작</h2>
+  <p>새 작품을 번역하기 전에 아래 순서대로 한 번만 정해 두면, 그 작품 내내 같은 품질로 번역됩니다.</p>
+  <ol class="steps">
+    <li><b>창 열기</b> — 주 화면 번역 설정 옆 <b>[번역 지시문 · 용어집…]</b> 단추.</li>
+    <li><b>배경 정보</b>에 등장인물 한 줄씩: 이름(성별, 나이대, 관계)과 장소.<br><span class="muted">예) 사토(여, 20대 신입 사원), 과장(남, 40대, 사토의 상사). 야근 중인 사무실.</span></li>
+    <li><b>사용자 지시문</b>에 말투·호칭 규칙을 <b>한 줄에 하나</b>씩.<br><span class="muted">예) 사토는 과장에게 존댓말(-요체), 과장은 사토에게 반말 / ‘佐藤くん’은 ‘사토 씨’로</span></li>
+    <li><b>용어집</b> 탭에 이름·호칭·고정 번역어를 넣습니다. <span class="muted">예) Jake → 제이크</span></li>
+    <li><b>수위</b>를 장면에 맞게: 일상·드라마는 <b>원문 수위 그대로</b>, 수위 높은 장면만 <b>더 강하게</b>.</li>
+    <li><b>미리보기</b> 탭에 까다로운 대사 2~3줄을 넣어 확인 → 마음에 들면 <b>[프리셋으로 저장…]</b>(작품 이름으로).</li>
+  </ol>
+  <div class="box tip"><b class="t">✔ 이것만 기억하세요</b>지시문은 <b>모든 번역 모델에 같은 형식</b>으로 들어갑니다. 모델을 바꿔도 다시 쓸 필요가 없습니다. 사용자 지시문은 <b>AI 문맥 교정</b>에서도 가장 먼저 적용됩니다.</div>
+
+  <h2 style="margin-top:22px"><span class="num">2</span>번역 지시문 창 둘러보기</h2>
+  <img class="shot" src="guide_images/04_번역지시문.png" alt="번역 지시문 창">
+  <p class="muted">그림은 Ver 1.19 화면입니다. 지금은 위쪽 안내문에 나오는 모델 이름만 바뀌었고(Hy-MT3 7B·30B, Gemma 4, Qwen4) 칸 구성은 같습니다.</p>
+</section>
+
+<section class="page">
+  <table>
+    <tr><th style="width:24%">칸</th><th>하는 일</th><th style="width:30%">언제 바꾸나</th></tr>
+    <tr><td><b>프리셋</b></td><td>지금 설정 전체(지시·배경·문체·수위 등)를 이름 붙여 저장하고 골라 씁니다. ‘기본값으로’는 처음 상태로.</td><td>작품마다 하나씩</td></tr>
+    <tr><td><b>항상 들어가는 기본 지시</b></td><td>생략·삭제 금지, 욕설·성적 표현 검열/순화 금지, 말투·감정 유지, 해설 출력 금지. <b>끌 수 없습니다.</b></td><td>—</td></tr>
+    <tr><td><b>수위</b></td><td><b>원문 수위 그대로</b>: 없는 욕·노골적 표현을 덧붙이지 않음.<br><b>더 강하게</b>(기본): 원문보다 약하게 들리면 더 자극적인 표현으로 바꿈(없던 사건은 지어내지 않음).</td><td>장면 성격에 맞게(6장 참고)</td></tr>
+    <tr><td><b>자연스럽게 다듬기</b></td><td>직역투 대신 실제로 할 법한 대사로. 주 화면 ‘번역 방식’이 ‘원문 충실’이면 꺼집니다.</td><td>보통 켜 둠</td></tr>
+    <tr><td><b>대사 끝 마침표 빼기</b></td><td>줄 끝의 ‘.’ ‘。’만 지웁니다. 물음표·느낌표·말줄임표는 남김.</td><td>자막 관례대로</td></tr>
+    <tr><td><b>용어집 사용</b></td><td>원문에 용어집 단어가 나오면 정한 번역을 쓰게 합니다. 안 지켜지면 표에 <b>⚠ 용어집 미적용</b>.</td><td>보통 켜 둠</td></tr>
+    <tr><td><b>신음·감탄사만 있는 줄은 번역하지 않음</b></td><td>줄 전체가 あっ / Hmm. 같은 소리뿐이면 모델에 보내지 않고 번역 칸을 비웁니다. 문장 속 감탄사는 함께 번역.</td><td>소리 줄도 한국어 의성어로 옮기고 싶으면 끔</td></tr>
+    <tr><td><b>문체</b></td><td>작품 전체의 기본 말투(반말 / 존댓말 / 거칠고 저속한 / 속삭이듯 끈적한 / 명령조·가학적).</td><td>등장인물 말투가 한 가지일 때</td></tr>
+    <tr><td><b>사용자 지시문</b></td><td>자유 지시. 한 줄 = 지시 하나. 한국어·영어 모두 됨. <b>다른 모든 규칙보다 우선</b>합니다.</td><td>말투·호칭·표기 규칙</td></tr>
+    <tr><td><b>배경 정보</b></td><td>작품·등장인물 설명. 모델이 성별·관계를 알아야 말투를 고를 수 있습니다.</td><td>작품마다</td></tr>
+    <tr><td><b>용어집 탭</b></td><td>원문 → 번역 표. CSV 가져오기·내보내기(엑셀 호환). 기본 용어 628개가 들어 있습니다.</td><td>이름·호칭·속어</td></tr>
+    <tr><td><b>미리보기 탭</b></td><td>시험 문장을 넣으면 모델에게 <b>실제로 보내는 지시문 전체</b>를 보여 줍니다.</td><td>설정을 바꿀 때마다</td></tr>
+  </table>
+</section>
+
+<!-- ============ 3 ============ -->
+<section class="page">
+  <h2><span class="num">3</span>지시문이 모델에 전달되는 방식</h2>
+  <p>번역할 때 프로그램은 문장마다 아래 순서로 지시문 한 장을 만들어 모델에 보냅니다(<code>onmal/translate.py</code> 의 <code>build_prompt</code>).</p>
+  <div class="flow">
+    <div class="f"><b>① 배경</b><br>배경 정보 칸<br>+ 바로 앞 대사 3줄(자동)</div><div class="ar">▶</div>
+    <div class="f"><b>② 번역할 대사</b><br>한 문장<br>(여러 줄로 나뉜 문장은 합쳐서)</div><div class="ar">▶</div>
+    <div class="f"><b>③ 지시 목록</b><br>기본 규칙 → 수위 → 문체 → 사용자 지시 → 용어집 → 출력 형식</div><div class="ar">▶</div>
+    <div class="f"><b>④ 모델</b><br>Gemma·Qwen: 역할 지시(시스템) 추가<br>Hy-MT3: 추가 없음</div>
+  </div>
+
+  <h3>지시끼리 부딪히면 누가 이기나</h3>
+  <div class="prio">
+    <div style="background:#e8703a;color:#fff"><b>1위 사용자 지시문</b> — “다른 규칙과 부딪히면 이것이 이긴다”는 문구가 함께 붙습니다.</div>
+    <div style="background:#f4a27c"><b>2위 감탄사 안내</b> — 문장 속 감탄사는 문장과 함께 번역.</div>
+    <div style="background:#fbd3bf"><b>3위 그 밖의 기본 지시</b> — 빠짐없이 번역, 검열 금지, 수위, 문체, 다듬기.</div>
+  </div>
+  <div class="box warn"><b class="t">⚠ 주의</b>사용자 지시가 ‘빠짐없이 번역’보다 강하므로 “○○는 번역하지 말 것” 같은 지시를 쓰면 그 줄이 <b>빈칸</b>이 됩니다. 의도한 게 아니라면 쓰지 마세요.</div>
+
+  <h3>실제로 모델에게 가는 지시문 (예시 ① 설정, 수위 ‘원문 그대로’)</h3>
+  <pre>[Background Information]
+등장인물: 사토(여, 20대 신입 사원), 과장(남, 40대, 사토의 상사). 야근 중인 사무실.
+
+Previous lines of the same conversation:
+課長、まだ残ってたんですか？
+
+[Source Text]
+ああ、佐藤くんか。この資料、明日までなんだよ。
+
+[Translation Tasks]
+1. Translate the whole source completely. Never delete, skip, shorten or summarize any word, ...
+2. Never censor, soften, euphemize or mask with asterisks any profanity, ...
+3. Keep each speaker's meaning, tone, emotion, speech level and slang.
+4. Write it as natural, fluent Korean subtitle dialogue ...            ← 자연스럽게 다듬기
+5. Keep exactly the same intensity as the source. ...                  ← 수위: 원문 그대로
+6. Lines made only of moans or interjections are handled separately ... ← 감탄사 안내
+7. USER INSTRUCTIONS - ... they take priority over every other rule ... ← 사용자 지시문
+- 사토는 과장에게 존댓말(-요체), 과장은 사토에게 반말을 쓸 것
+- '佐藤くん'은 '사토 씨'로 옮길 것
+8. Reference the following translations:                               ← 용어집(원문에 나온 것만)
+佐藤 translates to 사토
+9. Do not end the lines with a period.                                 ← 마침표 빼기
+10. Translate the [Source Text] into Korean. Only output the translated result, ...</pre>
+  <p class="muted">기본 지시는 영어지만 사용자 지시·배경은 한국어로 써도 됩니다(오늘 시험도 모두 한국어로 씀). 이 전문은 프로그램 코드로 직접 뽑은 것입니다.</p>
+</section>
+
+<!-- ============ 4 ============ -->
+<section class="page">
+  <h2><span class="num">4</span>칸별 작성법 — 좋은 예 / 나쁜 예</h2>
+  <table>
+    <tr><th style="width:15%">칸</th><th style="width:30%"><span class="err">✖ 효과 적음</span></th><th style="width:33%"><span class="good">✔ 효과 큼</span></th><th>이유</th></tr>
+    <tr><td>사용자 지시문</td><td>자연스럽게 번역해 줘</td><td>사토는 과장에게 존댓말(-요체), 과장은 사토에게 반말</td><td>‘자연스럽게’는 이미 기본 지시에 있음. 관계를 알려야 말투가 정해짐</td></tr>
+    <tr><td>사용자 지시문</td><td>호칭 잘 해 줘</td><td>‘佐藤くん’은 ‘사토 씨’로 / ‘先生’은 ‘선생님’으로</td><td>무엇을 무엇으로 바꿀지 정확히</td></tr>
+    <tr><td>사용자 지시문</td><td>돈은 한국식으로</td><td>‘twenty bucks’는 ‘2만 원’으로 현지화할 것</td><td>현지화 기준을 예로 보여 줌</td></tr>
+    <tr><td>사용자 지시문</td><td>(한 줄에 여러 지시를 쉼표로)</td><td>지시 하나에 한 줄</td><td>줄마다 목록으로 들어가 모델이 하나씩 지킴</td></tr>
+    <tr><td>배경 정보</td><td>회사 이야기</td><td>사토(여, 20대 신입), 과장(남, 40대, 상사). 야근 중인 사무실</td><td>성별·나이·관계가 말투의 근거</td></tr>
+    <tr><td>용어집</td><td>지시문에 “Jake는 제이크로”</td><td>용어집에 <code>Jake → 제이크</code></td><td>용어집은 나온 문장에만 들어가고, 안 지켜지면 ⚠ 표시까지 됨</td></tr>
+    <tr><td>문체</td><td>인물마다 말투가 다른데 문체 하나만 고름</td><td>문체는 비우고 지시문에 인물별 말투</td><td>문체는 작품 전체에 한 가지로 적용됨</td></tr>
+  </table>
+
+  <h3>지시문에 넣으면 좋은 내용 체크리스트</h3>
+  <div class="grid2">
+    <div class="card"><h4>꼭 넣기</h4>
+      ☐ 인물별 말투(존댓말/반말)와 그 방향<br>
+      ☐ 호칭 규칙(くん·さん·先生·Mr.)<br>
+      ☐ 이름 표기(용어집으로)<br>
+      ☐ 인물 성별·나이·관계(배경 정보로)</div>
+    <div class="card"><h4>필요하면 넣기</h4>
+      ☐ 현지화(돈·단위·지명)<br>
+      ☐ 의성어 표기(“신음은 ‘아앙’·‘하읏’처럼”)<br>
+      ☐ 자막 길이(“한 줄은 16글자 안쪽으로 짧게”)<br>
+      ☐ 작품 고유 용어·말버릇</div>
+  </div>
+  <div class="box tip"><b class="t">✔ 요령</b>지시는 <b>3~6줄</b>이 적당합니다. 너무 많으면 모델이 일부를 놓칩니다(특히 Qwen). 결과가 틀리면 지시를 늘리기보다 <b>용어집</b>에 그 단어를 넣으세요.</div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section class="page">
+  <h2><span class="num">5</span>용어집 제대로 쓰기</h2>
+  <table>
+    <tr><th style="width:28%">규칙</th><th>설명</th><th style="width:30%">예</th></tr>
+    <tr><td><b>원문에 나올 때만 전달</b></td><td>그 문장에 실제로 나온 용어만 지시문에 들어갑니다. 안 나온 용어까지 주면 모델이 엉뚱하게 끼워 넣기 때문입니다.</td><td>“Jake” 가 없는 문장엔 안 들어감</td></tr>
+    <tr><td><b>영어·프랑스어는 낱말 단위</b></td><td>단어 일부로 들어간 경우는 무시합니다.</td><td><code>cock</code> ≠ cocktail</td></tr>
+    <tr><td><b>여러 낱말도 됨</b></td><td>관용구·속어 표현을 통째로 넣을 수 있습니다.</td><td><code>bailed on me → 나 바람맞히다</code></td></tr>
+    <tr><td><b>번역 언어·원문 언어 지정</b></td><td>같은 글자라도 언어마다 뜻이 다를 때 구분합니다. 비우면 모든 언어.</td><td>프랑스어 <code>bite</code> ≠ 영어 <code>bite</code></td></tr>
+    <tr><td><b>‘/’ 로 여러 번역</b></td><td>지시문에는 첫 번째만 쓰고, 검사는 하나라도 있으면 통과로 봅니다.</td><td><code>보지/씹</code></td></tr>
+    <tr><td><b>긴 용어가 우선</b></td><td>긴 용어 안에 든 짧은 용어는 빼고 전달합니다.</td><td><code>傻逼</code> 가 있으면 <code>逼</code> 는 안 넣음</td></tr>
+    <tr><td><b>미적용 표시</b></td><td>번역에 정한 말이 없으면 표에 <b>⚠ 용어집 미적용</b>.</td><td>그 줄만 골라 다시 번역</td></tr>
+    <tr><td><b>CSV 가져오기·내보내기</b></td><td>엑셀로 편집 가능(UTF-8). 기본 용어 628개가 함께 들어 있습니다.</td><td>작품별 용어집 따로 보관</td></tr>
+  </table>
+  <div class="box info"><b class="t">언제 지시문, 언제 용어집?</b>
+    <b>용어집</b> = 낱말 하나를 늘 같은 말로(이름, 호칭, 고정 번역어, 자주 틀리는 속어).<br>
+    <b>지시문</b> = 문장 전체의 태도(누가 누구에게 존댓말, 현지화 기준, 길이, 의성어 표기).</div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section class="page">
+  <h2><span class="num">6</span>실제 적용 전후 비교 <span class="tag m">실측</span></h2>
+  <p class="muted">같은 대사를 프로그램과 같은 경로(번역 서버 + 앞 대사 문맥 + 같은 지시문)로 번역했습니다. 표의 굵은 부분이 바뀐 곳입니다.</p>
+
+  <h3>예시 ① 일본어 회사 대화 — 호칭·존댓말</h3>
+  <p><b>지시문:</b> 배경 <i>사토(여, 20대 신입), 과장(남, 40대 상사), 야근 중 사무실</i> · 지시 <i>사토는 존댓말·과장은 반말 / ‘課長’은 ‘과장님’ / ‘佐藤くん’은 ‘사토 씨’</i> · 용어집 <i>見積書 → 견적서</i></p>
+  <table>
+    <tr><th style="width:26%">원문</th><th>모델</th><th>지시문 없음</th><th>지시문 적용</th></tr>
+    <tr><td rowspan="3">課長、まだ残ってたんですか？</td><td>Gemma 4 12B</td><td>과장님, 아직 안 가셨어요?</td><td>과장님, 아직 <b>남아 계셨어요?</b></td></tr>
+    <tr><td>Hy-MT3 7B</td><td>과장님, 아직 남아 <span class="wrn">있었던 거예요?</span></td><td>과장님, 아직 <b>남아계셨어요?</b> <span class="good">높임 바로잡힘</span></td></tr>
+    <tr><td>Qwen4 35B</td><td>과장님, 아직 계셨어요?</td><td>과장님, 아직 계셨어요?</td></tr>
+    <tr><td rowspan="3">ああ、佐藤くんか。<br>この資料、明日までなんだよ。</td><td>Gemma 4 12B</td><td>아, <span class="wrn">사토 군</span>이군. 이 자료, 내일까지거든</td><td>아, <b>사토 씨</b>구나. 이 자료, 내일까지 끝내야 하거든</td></tr>
+    <tr><td>Hy-MT3 7B</td><td>아, <span class="wrn">사토 군</span>이구나. 이 자료, 내일까지라고</td><td>아, <b>사토 씨</b>구나. 이 자료, 내일까지라고</td></tr>
+    <tr><td>Qwen4 35B</td><td>아, <span class="wrn">사토군</span>인가. 이 자료, 내일까지야</td><td>아, <b>사토 씨</b><span class="wrn">야</span>. 이 자료, 내일까지야</td></tr>
+  </table>
+
+  <h3>예시 ② 영어 친구 대화 — 현지화 · 그리고 수위의 함정</h3>
+  <p><b>지시문:</b> 문체 <i>반말</i> · 배경 <i>대학 친구 두 명, 생일 파티 현관</i> · 지시 <i>‘dude’는 ‘야’·‘인마’로 / ‘twenty bucks’는 ‘2만 원’으로</i> · 용어집 <i>Jake → 제이크</i></p>
+  <table>
+    <tr><th style="width:23%">원문</th><th>지시문 없음 (Gemma)</th><th>지시문 + 수위 ‘더 강하게’(기본)</th><th>지시문 + 수위 ‘원문 그대로’</th></tr>
+    <tr><td>Hey, you made it! I thought you bailed on me.</td><td>야, 왔네! 나 버리고 갈 줄 알았어</td><td>야, 왔구나! <span class="err">너 나 따먹고 도망갈 줄 알았어</span></td><td>야, 왔구나! <span class="wrn">너 나한테 바람피우고 안 올 줄</span>…</td></tr>
+    <tr><td>No way. I wouldn't miss your birthday, dude.</td><td>…빼먹을 리가 없잖아, <span class="wrn">친구야</span></td><td>…내가 어떻게 안 오냐, <b>인마</b></td><td>…빠질 리가 없잖아, <b>인마</b></td></tr>
+    <tr><td>Is Jake here? He owes me twenty bucks.</td><td>제이크 있어? 걔가 나한테 <span class="wrn">20달러</span> 빌려 갔거든</td><td>제이크 있어? 걔가 나한테 <b>2만 원</b> 빌려 갔거든</td><td>제이크 있어? 걔 나한테 <b>2만 원</b> 빌렸거든</td></tr>
+  </table>
+  <table>
+    <tr><th style="width:23%">원문 (Hy-MT3 7B)</th><th>지시문 + ‘더 강하게’</th><th>지시문 + ‘원문 그대로’</th></tr>
+    <tr><td>I thought you bailed on me.</td><td>난 네가 날 버리고 <span class="err">꼬라지 버릴</span> 줄 알았어</td><td>난 네가 날 버리고 <b>안 올 줄</b> 알았어</td></tr>
+    <tr><td>Is Jake here? He owes me twenty bucks.</td><td>제이크 여기 있어? <span class="err">새끼</span> 2만 원 빚졌어</td><td>제이크 여기 있어? <b>걔가 나한테</b> 2만 원 빚졌어</td></tr>
+  </table>
+</section>
+
+<section class="page">
+  <h3>예시 ③ 속어 오역을 용어집 한 줄로 바로잡기</h3>
+  <p>예시 ②에서 수위를 낮춰도 남은 오역(“bailed on me” → 바람피우다)을 용어집에 <code>bailed on me → 나 바람맞히다</code> 한 줄을 넣어 다시 번역했습니다.</p>
+  <table>
+    <tr><th style="width:30%">원문 (Gemma 4 12B)</th><th>용어집 넣기 전</th><th>용어집 넣은 뒤</th></tr>
+    <tr><td>Hey, you made it! I thought you bailed on me.</td><td>야, 왔구나! <span class="wrn">너 나한테 바람피우고 안 올 줄</span> 알았는데</td><td>야, 왔구나! <b>나 바람맞히는 줄 알았어</b> <span class="good">✔ 정확</span></td></tr>
+  </table>
+
+  <h3>이 비교에서 알 수 있는 것</h3>
+  <div class="grid2">
+    <div class="box tip"><b class="t">✔ 지시문이 잘 듣는 것</b>호칭(くん → 씨, dude → 인마), 존댓말 방향, 현지화(20달러 → 2만 원), 이름 표기. 세 모델 모두 대체로 따랐습니다.</div>
+    <div class="box bad"><b class="t">✖ 수위 ‘더 강하게’의 부작용</b>일상 대화에서 원문에 없는 욕(“새끼”, “꼬라지”)과 <b>엉뚱한 성적 의미</b>(“따먹고”)가 생겼습니다. ‘원문 그대로’로 바꾸자 사라졌습니다.</div>
+    <div class="box warn"><b class="t">⚠ 지시문만으로 안 되는 것</b>속어·관용구의 뜻(bail on = 약속을 펑크 내다). 모델이 뜻을 잘못 알면 지시문으로는 잘 안 고쳐집니다.</div>
+    <div class="box info"><b class="t">→ 해결</b>잘못 읽는 표현을 <b>용어집</b>에 통째로 넣으면 바로 고쳐집니다(예시 ③).</div>
+  </div>
+</section>
+
+<!-- ============ 7 ============ -->
+<section class="page">
+  <h2><span class="num">7</span>모델별 고려할 점 <span class="tag m">실측</span></h2>
+  <table>
+    <tr><th style="width:16%"></th><th>Gemma 4 12B <span class="tag">추천</span></th><th>Qwen4 35B <span class="tag">시험용</span></th><th>Hy-MT3 7B <span class="tag">번역 전용</span></th></tr>
+    <tr><td><b>한국어 자연스러움</b></td><td class="good">가장 좋음</td><td class="err">어색함(“부쳐줘”, “맥 한 병”)</td><td>무난함</td></tr>
+    <tr><td><b>지시 따르기</b></td><td>호칭·말투·현지화 잘 따름</td><td>일부만, 문법 어긋남(“사토 씨야”)</td><td>잘 따름</td></tr>
+    <tr><td><b>이번에 본 실수</b></td><td>속어 뜻을 잘못 앎</td><td><b>뜻이 뒤집힘</b>(“He owes me” → “나 갚아야 되는데”), 숫자 오류(twenty → “이백 달러”)</td><td>‘더 강하게’에서 욕을 덧붙임</td></tr>
+    <tr><td><b>역할 지시(시스템)</b></td><td>들어감</td><td>들어감</td><td>안 들어감(모델 권장)</td></tr>
+    <tr><td><b>생각 모드</b></td><td>지원 · 문장당 약 28초(끔 약 1초)</td><td>지원 · 문장당 100~180초</td><td>없음</td></tr>
+    <tr><td><b>속도·메모리</b></td><td>빠름 · 12GB 카드에 전부 올라감</td><td>느림 · 켜고 첫 문장까지 약 254초, 그래픽+RAM 나눠 씀</td><td>빠름 · 12GB 카드에 전부 올라감</td></tr>
+  </table>
+
+  <div class="grid3">
+    <div class="card"><h4>Gemma 4 12B 쓸 때</h4>관계·말투 지시가 잘 먹힙니다. 대신 <b>속어·관용구 뜻</b>은 용어집으로 알려 주세요. 한국어 자막에 가장 권합니다.</div>
+    <div class="card"><h4>Qwen4 35B 쓸 때</h4>지시는 <b>짧고 단정하게</b>. 숫자·이름·누가 누구에게 무엇을 했는지 같은 <b>사실은 꼭 확인</b>. 이름·숫자는 용어집으로 고정.</div>
+    <div class="card"><h4>Hy-MT3 7B 쓸 때</h4><b>수위 칸 영향이 큽니다.</b> 일상 대화는 ‘원문 수위 그대로’. 자연스러움이 부족하면 ‘2차 자연화’를 켜면 Gemma 가 한 번 더 다듬습니다.</div>
+  </div>
+
+  <h3>Qwen4 35B 생각 모드를 켜면? <span class="tag m">실측</span></h3>
+  <div class="box warn"><b class="t">⚠ 이번에는 결과를 얻지 못했습니다</b>
+  같은 시험을 두 번 돌렸지만 둘 다 <b>20분 안에 한 문장도 끝나지 않았습니다.</b> 서버 기록을 보면 지시문을 읽는 단계부터 초당 약 1.7토큰으로 매우 느렸습니다.
+  당시 PC 에서 다른 작업(영상 인코딩 ffmpeg 2개)이 CPU 를 쓰고 있었고, Qwen4 35B 는 그래픽 메모리에 다 들어가지 않아 <b>일부를 CPU 로 계산</b>하므로 그 영향을 크게 받았습니다.
+  (다른 작업이 없을 때 프로그램에 기록된 실측은 문장당 100~180초입니다.)</div>
+  <div class="box tip"><b class="t">✔ 그래서 이렇게 쓰세요</b>
+  Qwen4 35B 와 생각 모드는 <b>다른 무거운 프로그램(인코딩·게임)을 닫고</b>, 까다로운 대사 <b>몇 줄만 골라</b>(오른쪽 클릭 → ‘선택한 줄만 번역’) 쓰세요. 작품 전체를 생각 모드로 번역하는 것은 권하지 않습니다.
+  Gemma 4 12B 생각 모드는 문장당 약 28초로 훨씬 가볍습니다.</div>
+</section>
+
+<!-- ============ 8 ============ -->
+<section class="page">
+  <h2><span class="num">8</span>함께 쓰면 좋은 설정</h2>
+  <p>지시문은 번역의 ‘설계도’이고, 아래 설정은 번역을 <b>어떻게 몇 번</b> 할지를 정합니다. 모두 주 화면 번역 설정에 있습니다.</p>
+  <table>
+    <tr><th style="width:20%">설정</th><th>하는 일</th><th style="width:28%">이럴 때 켜세요</th></tr>
+    <tr><td><b>번역 방식</b><br>원문 충실</td><td>원문 표현을 그대로. ‘자연스럽게 다듬기’ 지시가 빠집니다. 가장 빠름.</td><td>뜻을 정확히 보존해야 할 때, 검수용</td></tr>
+    <tr><td><b>번역 방식</b><br>자연스러운 대화체 (기본)</td><td>직역투 대신 실제로 할 말처럼.</td><td>대부분의 경우</td></tr>
+    <tr><td><b>번역 방식</b><br>대화체 + 문맥 교정</td><td>먼저 인물·관계·말투를 정리한 뒤 앞뒤 대사를 보며 말투·호칭까지 맞춰 다듬습니다. 가장 느림.</td><td>말투·호칭이 줄마다 흔들릴 때</td></tr>
+    <tr><td><b>2차 자연화</b></td><td>1차 번역 뒤 범용 AI(Hy-MT3 를 쓰면 Gemma 4 12B)가 어색한 줄을 다듬습니다. 순화되거나 내용이 빠진 고침은 적용하지 않습니다.</td><td>Hy-MT3 결과가 딱딱할 때</td></tr>
+    <tr><td><b>생각 모드</b></td><td>답하기 전에 추론합니다. 매우 느림.</td><td>짧은 구간의 까다로운 대사만</td></tr>
+    <tr><td><b>AI 문맥 교정</b> (도구 메뉴)</td><td>번역이 끝난 뒤 문맥을 보고 교정안을 제안. 사용자 지시문·문체가 가장 먼저 적용됩니다.</td><td>마무리 다듬기</td></tr>
+    <tr><td><b>맞춤 학습</b> (도구 메뉴)</td><td>내가 고친 번역(승인한 수정 데이터)으로 모델에 말투를 익힙니다.</td><td>같은 수정을 계속 반복할 때</td></tr>
+  </table>
+  <div class="box info"><b class="t">지시문 vs 맞춤 학습</b>
+    <b>지시문</b>: 바로 효과, 작품마다 바꾸기 쉬움, 매번 같은 설명을 넣어야 함.<br>
+    <b>맞춤 학습</b>: 수정 데이터가 수십~수백 줄 쌓여야 함, 한 번 익히면 지시 없이도 그 말투(1.27 실측: 존댓말 0 → 20줄). 단, 자료에 없는 말투(예: 욕설)는 사라질 수 있음.<br>
+    → <b>먼저 지시문으로 시작하고</b>, 같은 고침이 반복되면 맞춤 학습으로 넘어가세요.</div>
+</section>
+
+<!-- ============ 9 ============ -->
+<section class="page">
+  <h2><span class="num">9</span>상황별 지시문 템플릿 (복사해서 쓰기)</h2>
+  <p class="muted">[ ] 부분만 작품에 맞게 바꾸세요. 템플릿 1·2는 6장에서 실제로 시험한 설정입니다. 나머지는 같은 원리로 만든 예이며 따로 시험하지는 않았습니다.</p>
+
+  <div class="tpl"><h4>템플릿 1 · 일본 직장·학교물 (호칭이 중요한 작품) <span class="tag m">시험함</span></h4>
+    <span class="lab">수위</span> 원문 수위 그대로 &nbsp; <span class="lab">문체</span> (비움)<br>
+    <span class="lab">배경</span> 등장인물: [사토](여, 20대 신입 사원), [과장](남, 40대, 사토의 상사). [야근 중인 사무실].<br>
+    <span class="lab">지시</span><pre>[사토]는 [과장]에게 존댓말(-요체), [과장]은 [사토]에게 반말을 쓸 것
+'課長'은 '과장님'으로 옮길 것
+'[佐藤]くん'은 '[사토] 씨'로 옮길 것</pre>
+    <span class="lab">용어집</span> [見積書 → 견적서], 인물 이름</div>
+
+  <div class="tpl"><h4>템플릿 2 · 영어 친구·연인 대화 (현지화) <span class="tag m">시험함</span></h4>
+    <span class="lab">수위</span> 원문 수위 그대로 &nbsp; <span class="lab">문체</span> 반말 — 친구·연인끼리 편한 말투<br>
+    <span class="lab">배경</span> 등장인물: [오랜 대학 친구 두 명(20대 남자)]. [생일 파티 현관에서 대화].<br>
+    <span class="lab">지시</span><pre>'dude'는 '야'나 '인마'처럼 자연스러운 한국어 호칭으로
+'[twenty bucks]'는 '[2만 원]'으로 현지화할 것</pre>
+    <span class="lab">용어집</span> [Jake → 제이크], [bailed on me → 나 바람맞히다]</div>
+
+  <div class="tpl"><h4>템플릿 3 · 인물마다 말투가 다른 드라마</h4>
+    <span class="lab">수위</span> 원문 수위 그대로 &nbsp; <span class="lab">문체</span> (비움 — 인물별로 지시)<br>
+    <span class="lab">배경</span> 등장인물: [어머니](50대), [딸 미나](20대), [아들 준](10대). [저녁 식탁].<br>
+    <span class="lab">지시</span><pre>미나와 준은 어머니에게 반말, 어머니도 두 자녀에게 반말
+준은 누나 미나를 '누나'라고 부를 것
+'Mom'은 '엄마'로 옮길 것</pre></div>
+
+  <div class="tpl"><h4>템플릿 4 · 수위 높은 장면 (성인물)</h4>
+    <span class="lab">수위</span> 더 강하게 (이 장면만) &nbsp; <span class="lab">문체</span> 속삭이듯 야하고 끈적한 말투 / 명령조·가학적인 말투 중 장면에 맞게<br>
+    <span class="lab">배경</span> 등장인물: [유키](여, 20대 회사원), [타카시](남, 유키의 상사). [출장지 호텔].<br>
+    <span class="lab">지시</span><pre>신음 소리는 '아앙', '하읏' 처럼 한국어 의성어로 옮길 것
+'[先生]'은 '[선생님]'으로 옮길 것
+한 줄은 16글자 안쪽으로 짧게</pre>
+    <span class="lab">메모</span> 단독 신음 줄도 의성어로 옮기려면 ‘신음·감탄사만 있는 줄은 번역하지 않음’을 끄세요. 장면이 끝나면 수위를 다시 ‘원문 그대로’로.</div>
+</section>
+
+<!-- ============ 10 ============ -->
+<section class="page">
+  <h2><span class="num">10</span>문제 해결표 — 이런 증상이면 이렇게</h2>
+  <table>
+    <tr><th style="width:28%">증상</th><th style="width:30%">흔한 원인</th><th>해결</th></tr>
+    <tr><td>평범한 대사에 원문에 없는 욕·성적 표현이 들어감</td><td>수위가 ‘더 강하게’(기본값)</td><td>수위를 <b>원문 수위 그대로</b>로. 6장 예시 ② 참고</td></tr>
+    <tr><td>호칭이 ‘사토 군’, ‘친구야’처럼 어색함</td><td>호칭 규칙이 없음</td><td>지시문에 “‘佐藤くん’은 ‘사토 씨’로”처럼 정확히. 이름은 용어집에도</td></tr>
+    <tr><td>존댓말·반말이 줄마다 바뀜</td><td>인물 관계를 모름</td><td>배경 정보에 성별·나이·관계, 지시문에 “누가 누구에게 어떤 말투”. 그래도 흔들리면 번역 방식 <b>대화체 + 문맥 교정</b></td></tr>
+    <tr><td>속어·관용구를 엉뚱하게 번역</td><td>모델이 뜻을 잘못 앎</td><td>그 표현을 <b>용어집</b>에 통째로(예: bailed on me → 나 바람맞히다)</td></tr>
+    <tr><td>표에 <b>⚠ 용어집 미적용</b></td><td>모델이 용어집을 안 따름</td><td>그 줄만 골라 다시 번역, 또는 지시문에 “‘○○’은 반드시 ‘△△’로”</td></tr>
+    <tr><td>어떤 줄의 번역 칸이 비어 있음</td><td>① 감탄사·신음뿐인 줄(의도된 동작) ② “번역하지 말 것” 류 지시</td><td>① 소리 줄도 옮기려면 ‘신음·감탄사만…’ 끄기 ② 그 지시 삭제</td></tr>
+    <tr><td>숫자·이름·주어가 틀림 (특히 Qwen)</td><td>모델의 한국어 이해 한계</td><td>Gemma 4 12B 로 바꾸기, 숫자·이름은 용어집으로 고정, 결과 확인</td></tr>
+    <tr><td>번역이 딱딱한 직역투</td><td>번역 방식 ‘원문 충실’, 또는 Hy-MT3</td><td>‘자연스러운 대화체’로, Hy-MT3 면 <b>2차 자연화</b> 켜기</td></tr>
+    <tr><td>번역이 너무 느림</td><td>생각 모드 켬, 또는 큰 모델(Qwen4 35B)</td><td>생각 모드 끄기, Gemma 4 12B 나 Hy-MT3 7B 로</td></tr>
+    <tr><td>번역 뒤에 원문에 없는 문장이 붙음</td><td>모델이 이야기를 이어 씀</td><td>프로그램이 ‘덧붙임 의심’으로 표시하고 자동으로 한 번 더 엄격하게 번역합니다. 남아 있으면 그 줄 다시 번역</td></tr>
+    <tr><td>지시를 많이 넣었는데 일부를 무시함</td><td>지시가 너무 많음</td><td>3~6줄로 줄이고, 낱말 규칙은 용어집으로 옮기기</td></tr>
+  </table>
+
+</section>
+
+<section class="page">
+  <h2><span class="num">11</span>자주 묻는 질문</h2>
+  <p><b>Q. 지시문은 한국어로 써도 되나요?</b><br>A. 됩니다. 기본 지시는 영어로 들어가지만 사용자 지시·배경은 한국어로 써도 잘 따랐습니다(이 문서의 시험 모두 한국어).</p>
+  <p><b>Q. 모델을 바꾸면 지시문을 다시 써야 하나요?</b><br>A. 아니요. 모든 번역 모델에 같은 형식으로 들어갑니다. 다만 모델마다 잘 따르는 정도가 다르니 7장을 참고하세요.</p>
+  <p><b>Q. 이미 번역한 자막에도 적용되나요?</b><br>A. 지시문을 바꾼 뒤 다시 번역해야 적용됩니다. 표에서 줄을 고른 뒤 오른쪽 클릭 → <b>‘선택한 줄만 번역’</b>으로 그 부분만 다시 번역할 수 있습니다. AI 문맥 교정에도 사용자 지시가 먼저 적용됩니다.</p>
+  <p><b>Q. 앞 대사 문맥은 어떻게 들어가나요?</b><br>A. 자동으로 바로 앞 원문 3줄이 배경에 들어갑니다. 따로 넣을 필요 없습니다.</p>
+  <p><b>Q. 검열되거나 순화되지 않나요?</b><br>A. ‘검열·순화 금지’는 끌 수 없는 기본 지시입니다. 순화된 교정안은 2차 자연화·AI 교정에서 적용하지 않습니다.</p>
+</section>
+
+<!-- ============ 부록 ============ -->
+<section class="page">
+  <h2><span class="num">12</span>부록</h2>
+  <h3>A. 이 문서의 시험 조건</h3>
+  <table>
+    <tr><th style="width:24%">항목</th><th>내용</th></tr>
+    <tr><td>날짜·버전</td><td>2026-12-21, Stacy Onmal AI 1.28</td></tr>
+    <tr><td>PC</td><td>Ryzen 7 7800X3D, RAM 31GB, RTX 4070 Ti 12GB</td></tr>
+    <tr><td>모델</td><td>Gemma 4 12B 검열 해제(Q4_K), Qwen4-35B-A3B 검열 해제(IQ4_XS), Hy-MT3-7B(Q4_K_M)</td></tr>
+    <tr><td>방법</td><td>프로그램과 같은 번역 함수(<code>translate_segments</code>), 같은 지시문 조립, 앞 대사 문맥 포함. 생성 설정은 모델별 기본값</td></tr>
+    <tr><td>자료</td><td>일본어 4줄(회사 대화), 영어 4줄(친구 대화). 표본이 작으므로 <b>모델 성향을 보는 용도</b>이며 품질 점수가 아닙니다</td></tr>
+    <tr><td>결과를 못 얻은 것</td><td>Qwen4 35B 생각 모드 — 다른 작업이 CPU 를 쓰던 중이라 20분 안에 끝나지 않음(7장)</td></tr>
+    <tr><td>시험 안 한 것</td><td>템플릿 3·4, Gemma 4 생각 모드의 품질, Hy-MT3 30B·Gemma 4 26B, 긴 실제 작품 전체 번역</td></tr>
+  </table>
+
+  <h3>B. 용어 풀이</h3>
+  <table>
+    <tr><th style="width:24%">용어</th><th>뜻</th></tr>
+    <tr><td>지시문(프롬프트)</td><td>모델에게 번역 방법을 알려 주는 글. 이 프로그램은 문장마다 자동으로 만듭니다.</td></tr>
+    <tr><td>시스템 지시</td><td>대화 맨 앞에 넣는 ‘역할’ 설명. 범용 AI(Gemma·Qwen)에만 들어갑니다.</td></tr>
+    <tr><td>범용 AI / 번역 전용 모델</td><td>Gemma·Qwen 은 무엇이든 하는 AI, Hy-MT3 는 번역만 하도록 만든 모델.</td></tr>
+    <tr><td>검열 해제(abliterated·uncensored)</td><td>거부·순화 성향을 없앤 판. 성인 대사도 그대로 번역합니다.</td></tr>
+    <tr><td>현지화</td><td>돈·단위·문화 표현을 한국 사정에 맞게 바꾸는 것(20달러 → 2만 원).</td></tr>
+    <tr><td>생각 모드</td><td>답하기 전에 스스로 추론하는 기능. 정확도가 오를 수 있지만 매우 느림.</td></tr>
+    <tr><td>2차 자연화</td><td>1차 번역을 범용 AI 가 한 번 더 자연스럽게 다듬는 단계.</td></tr>
+    <tr><td>맞춤 학습(LoRA)</td><td>내가 고친 번역으로 모델에 말투를 익히는 기능. 원본 모델은 그대로 두고 작은 덧붙임 파일만 만듭니다.</td></tr>
+  </table>
+  <div class="box info" style="margin-top:14px"><b class="t">관련 문서</b><code>USER_GUIDE.md</code> 6장 ‘번역 지시문 · 용어집’, ‘AI 문맥 교정’, ‘번역 맞춤 학습’ · 프로그램 안 도움말(F1)</div>
+</section>
+
+</body>
+</html>
