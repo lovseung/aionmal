@@ -18,11 +18,14 @@ app = QApplication(sys.argv)
 from onmal import gui, models, paths, update  # noqa: E402
 
 KEY = "whisper-turbo"
+import tempfile  # noqa: E402
+
+paths.CONFIG = Path(tempfile.mkdtemp())           # 작업 폴더의 실제 설정을 바꾸지 않게
 src = paths.model_dir(models.CATALOG[KEY]["dir"])
 test = ROOT / "cache" / "update_gui_test" / "models"
 
 
-def make_old_copy():
+def make_old_copy(docs=False):
     if test.parent.exists():
         shutil.rmtree(test.parent)
     d = test / models.CATALOG[KEY]["dir"]
@@ -32,10 +35,12 @@ def make_old_copy():
     man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
     man["revision"] = "0" * 40
     (d / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    if not docs:                                  # 모델이 쓰는 파일도 달라야 실행 검사를 한다
+        (d / "config.json").write_text((d / "config.json").read_text(encoding="utf-8") + " ", encoding="utf-8")
     return d
 
 
-seen = []
+seen, states = [], []
 
 
 def close_modal():
@@ -64,8 +69,8 @@ def wait(task, limit=900):
         time.sleep(0.1)
 
 
-def run_once(label):
-    d = make_old_copy()
+def run_once(label, docs=False, stop=False):
+    d = make_old_copy(docs)
     paths.MODELS_W = test
     gui.models.CATALOG = {KEY: models.CATALOG[KEY]}          # 이 시험은 Whisper 하나만 대상으로
     dlg = gui.UpdateDialog(w)
@@ -76,7 +81,14 @@ def run_once(label):
     assert len(dlg.items) == 1 and dlg.items[0]["kind"] == "model", dlg.logbox.toPlainText()
     seen.clear()
     dlg.apply()
+    assert dlg.b_stop.isEnabled()
+    if stop:                                      # 실행 검사가 시작되고 2초 뒤 [멈추기]
+        t = QTimer(dlg)
+        t.timeout.connect(lambda: "실제로 불러와" in dlg.now and time.time() - dlg.since > 2 and (
+            states.append((dlg.state.text(), dlg.bar.maximum())), dlg.b_stop.click(), t.stop()))
+        t.start(100)
     wait(dlg.task)
+    assert not dlg.b_stop.isEnabled() and dlg.state.text() == ""
     time.sleep(1)
     app.processEvents()
     log = dlg.logbox.toPlainText()
@@ -87,16 +99,25 @@ def run_once(label):
     print(f"[{label}] 설치 후 커밋 {rev[:8]}, 보관 폴더 {backups}")
     print(f"[{label}] 로그 끝 3줄:\n   " + "\n   ".join(log.splitlines()[-3:]))
     dlg.close()
-    return rev, backups
+    return rev, backups, log
 
 
 orig_catalog = dict(models.CATALOG)
 real_rev = json.loads((src / "manifest.json").read_text(encoding="utf-8"))["revision"]
-rev, backups = run_once("정상 업데이트")
+rev, backups, log = run_once("정상 업데이트")
+assert "통과" in log, "실행 검사를 하지 않음"
 assert rev == real_rev and len(backups) == 1, "업데이트 적용 실패"
 models.CATALOG = orig_catalog
-gui.run_selftest = lambda key, log: (log("시험용: 자체 점검을 일부러 실패시킴"), False)[1]
-rev, backups = run_once("자체 점검 실패 → 자동 되돌리기")
+rev, backups, log = run_once("문서만 바뀜", docs=True)
+assert rev == real_rev and "실행 검사는 하지 않았습니다" in log and "실제로 불러와" not in log, "문서만 바뀌었는데 실행 검사를 함"
+models.CATALOG = orig_catalog
+rev, backups, log = run_once("실행 검사 중 멈추기", stop=True)
+assert rev == "0" * 40 and any("실패본" in b for b in backups) and "멈췄습니다" in log, "멈춘 뒤 되돌리기 실패"
+assert states and "초째" in states[0][0] and states[0][1] == 0, f"진행 표시가 멈춘 것처럼 보임: {states}"
+print("진행 표시:", states[0][0])
+models.CATALOG = orig_catalog
+gui.run_selftest = lambda key, log, *a: (log("시험용: 자체 점검을 일부러 실패시킴"), False)[1]
+rev, backups, log = run_once("자체 점검 실패 → 자동 되돌리기")
 assert rev == "0" * 40 and any("실패본" in b for b in backups), "되돌리기 실패"
 shutil.rmtree(test.parent)
 print("업데이트 창 흐름 시험: 모두 통과")

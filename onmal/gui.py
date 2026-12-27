@@ -308,8 +308,19 @@ class Task(QThread):
             self.done.emit(None, korean_error(e))
 
 
-def run_selftest(key: str, log) -> bool:
-    """업데이트한 모델을 별도 작업 프로세스에서 실제로 불러와 시험 음성을 처리해 본다(화면 프로세스에 모델을 올리지 않음)."""
+def gpu_free_mb() -> int | None:
+    """남은 그래픽 메모리(MB). NVIDIA 그래픽 카드가 없으면 None."""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                           timeout=3, creationflags=NOWIN, env={**os.environ, "ProgramFiles": os.environ.get("ProgramFiles", r"C:\Program Files")})
+        return int(r.stdout.split("\n")[0])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def run_selftest(key: str, log, cancelled=lambda: False) -> bool:
+    """업데이트한 모델을 별도 작업 프로세스에서 실제로 불러와 시험 음성을 처리해 본다(화면 프로세스에 모델을 올리지 않음).
+    멈추거나 너무 오래 걸리면 끝내고 False(부른 쪽이 이전 모델로 되돌린다)."""
     jf = paths.CACHE / f"selftest_{key}.json"
     jf.write_text(json.dumps({"mode": "selftest", "key": key}), encoding="utf-8")
     py = Path(sys.executable)
@@ -317,10 +328,23 @@ def run_selftest(key: str, log) -> bool:
     env = {**os.environ, "PYTHONUTF8": "1", "HF_HUB_OFFLINE": "1"}
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)
-    r = subprocess.run([str(exe), "-m", "onmal.worker", str(jf)], cwd=str(paths.ROOT), capture_output=True,
-                       env=env, creationflags=NOWIN, timeout=1800)
+    size = sum(f.stat().st_size for f in update.model_files(paths.model_dir(models.CATALOG[key]["dir"])))
+    end = time.time() + 900 + size / 10e6              # 느린 하드디스크에서 큰 모델을 읽는 시간까지(LlamaServer.start 와 같은 기준)
+    p = subprocess.Popen([str(exe), "-m", "onmal.worker", str(jf)], cwd=str(paths.ROOT), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, creationflags=NOWIN)
+    while True:
+        try:
+            out = p.communicate(timeout=0.5)[0]
+            break
+        except subprocess.TimeoutExpired:
+            if cancelled() or time.time() > end:
+                log("실행 검사를 멈췄습니다." if cancelled() else
+                    "실행 검사가 너무 오래 걸려 멈췄습니다. 그래픽 메모리를 쓰는 다른 프로그램을 닫고 다시 해 보세요.")
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, creationflags=NOWIN)   # 번역 서버까지
+                p.communicate()
+                return False
     ok = False
-    for line in r.stdout.decode("utf-8", "ignore").splitlines():
+    for line in out.decode("utf-8", "ignore").splitlines():
         try:
             m = json.loads(line)
         except ValueError:
@@ -510,6 +534,14 @@ class UpdateDialog(QDialog):
         self.bar = QProgressBar()
         self.bar.setValue(0)
         v.addWidget(self.bar)
+        self.state = QLabel("")                    # 지금 하는 일과 지난 시간: 오래 걸리는 단계가 멈춘 것처럼 보이지 않게
+        self.state.setObjectName("hint")
+        self.state.setWordWrap(True)
+        v.addWidget(self.state)
+        self.now, self.since, self.stop = "", 0.0, False
+        self.clock = QTimer(self)
+        self.clock.setInterval(1000)
+        self.clock.timeout.connect(self.tick)
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumHeight(140)
@@ -523,11 +555,16 @@ class UpdateDialog(QDialog):
         self.b_apply.setToolTip("표에서 고른 항목만 받아 설치합니다. 설치 전에 대상과 용량을 한 번 더 확인합니다.")
         self.b_apply.setEnabled(False)
         self.b_apply.clicked.connect(self.apply)
+        self.b_stop = QPushButton("멈추기")
+        self.b_stop.setToolTip("진행 중인 업데이트를 멈춥니다. 끝나지 않은 모델은 이전 버전을 그대로 씁니다.")
+        self.b_stop.setEnabled(False)
+        self.b_stop.clicked.connect(self.ask_stop)
         b_close = QPushButton("닫기")
         b_close.setToolTip("업데이트 창을 닫습니다. 진행 중인 업데이트가 있으면 끝날 때까지 닫히지 않습니다.")
         b_close.clicked.connect(self.close)
         row.addWidget(self.b_check)
         row.addWidget(self.b_apply)
+        row.addWidget(self.b_stop)
         row.addStretch()
         row.addWidget(b_close)
         v.addLayout(row)
@@ -537,8 +574,23 @@ class UpdateDialog(QDialog):
     def log(self, msg: str):
         self.logbox.appendPlainText(time.strftime("%H:%M:%S ") + msg)
         self.win.log("[업데이트] " + msg)
+        self.now, self.since = msg.split("\n")[0], time.time()
+        self.tick()
+
+    def tick(self):
+        s = int(time.time() - self.since)
+        self.state.setText(f"{self.now}  ({s // 60}분 {s % 60:02d}초째)" if self.clock.isActive() else "")
+
+    def ask_stop(self):
+        self.stop = True
+        self.b_stop.setEnabled(False)
+        self.log("멈추는 중… 받고 있던 파일은 다 받은 뒤에 멈춥니다.")
 
     def busy(self, on: bool):
+        self.now, self.since = "준비하는 중…", time.time()
+        self.clock.start() if on else self.clock.stop()
+        self.tick()
+        self.b_stop.setEnabled(False)
         self.b_check.setEnabled(not on)
         self.b_apply.setEnabled(not on and bool(self.items))
         if on:
@@ -643,7 +695,14 @@ class UpdateDialog(QDialog):
             else:
                 u = it["upd"]
                 lines.append(f"· {u['name']} {u['current']} → {u['new']} ({u['size'] / 2**20:.1f}MB)")
-        if QMessageBox.question(self, "업데이트 설치", "다음 항목을 설치할까요?\n\n" + "\n".join(lines)
+        # 실행 검사는 모델을 그래픽 메모리에 올린다. 모자라면 몇십 배 느려지므로(2026-12-27 실제 사례: 293초) 미리 알린다
+        need = max([sum(f.stat().st_size for f in update.model_files(paths.model_dir(models.CATALOG[u["key"]]["dir"]))) / 2**20 + 1500
+                    for u in (it["upd"] for it in chosen if it["kind"] == "model")
+                    if not update.docs_only(u) and not models.CATALOG[u["key"]].get("fit")], default=0)
+        free = gpu_free_mb() if need else None
+        warn = (f"\n\n⚠ 그래픽 메모리가 {free / 1024:.1f}GB 남아 있습니다(권장 {need / 1024:.1f}GB). 새 모델 실행 검사가 몇 분 넘게 걸릴 수 있으니 "
+                "영상 편집 프로그램처럼 그래픽 메모리를 많이 쓰는 프로그램을 먼저 닫는 것이 좋습니다." if free is not None and free < need else "")
+        if QMessageBox.question(self, "업데이트 설치", "다음 항목을 설치할까요?\n\n" + "\n".join(lines) + warn
                                 + "\n\n기존 버전은 지우지 않고 보관합니다. 설치 뒤 검사에 실패하면 이전 버전으로 되돌립니다."
                                 + ("\n\n프로그램이 다시 켜지면서 열어 둔 파일 목록이 비워집니다. 고친 자막은 저장되어 있어 파일을 다시 추가하면 이어집니다."
                                    if self.win.files and any(it["kind"] == "app" for it in chosen) else "")) != QMessageBox.Yes:
@@ -652,17 +711,28 @@ class UpdateDialog(QDialog):
         def work(log, prog):
             res = []
             for it in chosen:
+                if self.stop:
+                    res.append((it["upd"]["name"] if it["kind"] == "model" else "프로그램", False))
+                    continue
                 if it["kind"] == "model":
                     u = it["upd"]
                     try:
-                        backup = update.apply_model_update(u["key"], u, progress=prog, log=log)
+                        backup = update.apply_model_update(u["key"], u, progress=prog, log=log, cancelled=lambda: self.stop)
+                    except update.Cancelled:
+                        log(f"{u['name']}: 멈췄습니다. 기존 모델을 그대로 둡니다.")
+                        res.append((u["name"], False))
+                        continue
                     except Exception as e:  # noqa: BLE001
                         from .worker import korean_error
                         log(f"{u['name']} 설치 실패, 기존 모델을 그대로 둡니다: {korean_error(e)}")
                         res.append((u["name"], False))
                         continue
-                    log(f"{u['name']}: 실제로 불러와 시험 음성을 처리해 봅니다…")
-                    if run_selftest(u["key"], log):
+                    if u.get("same_model"):
+                        log(f"{u['name']}: 설명 문서만 바뀌고 모델은 그대로라 실행 검사는 하지 않았습니다.")
+                        res.append((u["name"], True))
+                        continue
+                    log(f"{u['name']}: 실제로 불러와 시험 음성을 처리해 봅니다. 그래픽 메모리가 부족하면 몇 분 넘게 걸릴 수 있습니다…")
+                    if run_selftest(u["key"], log, lambda: self.stop):
                         res.append((u["name"], True))
                     else:
                         update.rollback_model(u["key"], backup, log=log)
@@ -671,8 +741,9 @@ class UpdateDialog(QDialog):
                     self.stage = (update.prepare_code_update(it["app"], progress=prog, log=log), it["app"]["version"])
                     res.append(("프로그램 새 버전 받기", True))
             return res
-        self.stage = None
+        self.stage, self.stop = None, False
         self.start(work, self.on_applied)
+        self.b_stop.setEnabled(True)
 
     def on_applied(self, res, err):
         self.busy(False)

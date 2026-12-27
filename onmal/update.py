@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.request
 import zipfile
@@ -59,14 +60,15 @@ def _hf_offline(off: bool):
 
 
 # ---------------- manifest 만들기·검사 ----------------
-def make_manifest(key: str, d: Path, source: str = "bundled") -> dict:
+def make_manifest(key: str, d: Path, source: str = "bundled", known: dict | None = None) -> dict:
     """설치된 모델 폴더의 manifest 를 만든다. Hugging Face 내려받기 기록(.cache/.../*.metadata)이 있으면
-    그 원본 해시와 대조해 하나라도 다르면 예외(손상된 채로 배포·설치하지 않기 위해)."""
+    그 원본 해시와 대조해 하나라도 다르면 예외(손상된 채로 배포·설치하지 않기 위해).
+    known = {파일: 해시} 는 이미 확인된 파일이라 다시 계산하지 않는다(35GB 모델에서 몇 분씩 걸림)."""
     meta = d / ".cache" / "huggingface" / "download"
     files, revision = {}, ""
     for f in model_files(d):
         rel = f.relative_to(d).as_posix()
-        digest = sha256(f)
+        digest = (known or {}).get(rel) or sha256(f)
         mf = meta / (rel + ".metadata")
         if mf.exists():
             rev, etag = mf.read_text(encoding="utf-8").split("\n")[:2]
@@ -148,7 +150,28 @@ def check_model(key: str) -> dict | None:
         _hf_offline(True)
 
 
-def apply_model_update(key: str, upd: dict, progress=None, log=print) -> Path:
+def docs_only(upd: dict, got: Path | None = None, cur: Path | None = None) -> bool:
+    """바뀐 것이 설명 문서·그림뿐인지(모델 동작에 영향이 없어 실행 검사가 필요 없음).
+    작은 파일은 커밋이 바뀌면 모두 다시 받으므로, 받은 뒤(got)에는 지금 파일(cur)과 내용까지 비교한다."""
+    def same(f: dict) -> bool:
+        n = f["file"]
+        if Path(n).name in ("LICENSE", ".gitattributes") or n.lower().endswith((".md", ".png", ".jpg")):
+            return True
+        return bool(got and cur and not f["sha256"] and (cur / n).exists() and (cur / n).read_bytes() == (got / n).read_bytes())
+    return all(same(f) for f in upd["files"])
+
+
+def _watch(stage: Path, total: int, progress, stop: threading.Event) -> None:
+    """받는 동안 임시 폴더 크기로 진행률을 알린다(MB)."""
+    while not stop.wait(1):
+        try:
+            got = sum(f.stat().st_size for f in stage.rglob("*") if f.is_file())
+        except OSError:                     # 받은 파일이 막 이름을 바꾸는 중
+            continue
+        progress(min(got, total) >> 20, max(total >> 20, 1))
+
+
+def apply_model_update(key: str, upd: dict, progress=None, log=print, cancelled=lambda: False) -> Path:
     """바뀐 파일만 받아 새 폴더를 만들고 검사한 뒤 교체. 실패하면 기존 폴더를 그대로 두거나 되돌린다."""
     m = models.CATALOG[key]
     cur_dir = paths.model_dir(m["dir"])
@@ -157,17 +180,26 @@ def apply_model_update(key: str, upd: dict, progress=None, log=print) -> Path:
     stage = paths.MODELS_W / "_staging" / f"{m['dir']}_{stamp}"
     new = paths.MODELS_W / "_staging" / f"{m['dir']}_{stamp}_new"
     backup = paths.MODELS_W / "_backup" / f"{m['dir']}_{(read_manifest(key) or {}).get('revision', 'old')[:8]}_{stamp}"
+    old = (read_manifest(key) or {}).get("files", {})
     _hf_offline(False)
+    got = threading.Event()
     try:
         from huggingface_hub import hf_hub_download
+        if progress:
+            threading.Thread(target=_watch, args=(stage, upd["size"], progress, got), daemon=True).start()
         # 1) 바뀐 파일만 임시 폴더에 받기 → 원본 해시로 검사
-        for i, f in enumerate(upd["files"]):
+        for f in upd["files"]:
+            if cancelled():
+                raise Cancelled("멈췄습니다.")
             log(f"받는 중: {f['file']} ({f['size'] / 2**20:.0f}MB)")
             p = Path(hf_hub_download(m["repo"], f["file"], revision=upd["revision"], local_dir=str(stage)))
             if p.stat().st_size != f["size"] or (f["sha256"] and sha256(p) != f["sha256"]):
                 raise RuntimeError(f"받은 파일이 원본과 다릅니다: {f['file']}")
-            if progress:
-                progress(i + 1, len(upd["files"]))
+        got.set()
+        upd["same_model"] = docs_only(upd, stage, cur_dir)
+        if progress:
+            progress(0, 0)                         # 남은 시간을 알 수 없는 단계: 막대를 100% 에 세워 두지 않는다
+        log("받기 끝. 새 모델 폴더를 만들고 검사하는 중…")
         # 2) 새 폴더 = 기존 파일(안 바뀐 것) + 받은 파일
         new.mkdir(parents=True)
         changed = {f["file"] for f in upd["files"]}
@@ -184,13 +216,19 @@ def apply_model_update(key: str, upd: dict, progress=None, log=print) -> Path:
             (new / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(stage / rel), new / rel)
         shutil.copytree(stage / ".cache", new / ".cache", dirs_exist_ok=True)
-        man = make_manifest(key, new, source="update")
+        # 안 바뀐 파일은 check_model 이 원본 해시와 같다고 확인한 것이라 크기만 보고 다시 읽지 않는다
+        known = {r: x["sha256"] for r, x in old.items()
+                 if r not in changed and (new / r).exists() and (new / r).stat().st_size == x["size"]}
+        man = make_manifest(key, new, source="update", known=known)
         if man["revision"] != upd["revision"]:
             raise RuntimeError("새 폴더의 커밋 정보가 예상과 다릅니다.")
-        bad = verify(key, full=True, d=new)
+        bad = verify(key, d=new)                   # 해시는 바로 위에서 계산했으므로 유무·크기만
         if bad:
             raise RuntimeError("새 모델 검사 실패: " + "; ".join(bad[:3]))
+        if cancelled():
+            raise Cancelled("멈췄습니다.")
     except BaseException:
+        got.set()
         _cleanup(stage, new)
         raise
     finally:
