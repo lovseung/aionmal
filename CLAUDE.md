@@ -52,12 +52,14 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 
 
 ## 1. 프로그램 이름과 버전
-- 프로그램 이름은 **HoDol Onmal AI**, 제작자는 **HoDol**로 통일합니다(2026-12-27 사용자 결정, Ver 1.29까지는 Stacy Onmal AI). 실행 파일 `StacyOnmalAI.exe`, 설정 폴더 `StacyOnmalAI`, 설치 AppId 같은 내부 이름은 바로 가기와 설정이 이어지도록 바꾸지 않습니다.
+- 프로그램 이름은 **HoDol Onmal AI**, 제작자는 **HoDol**로 통일합니다(2026-12-27 사용자 결정). 실행 파일·폴더 등 내부 이름도 모두 HoDol로 씁니다(2026-12-28 사용자 지시). 코드에 남은 옛 이름 `StacyOnmalAI`는 1.32까지의 실행 파일·폴더·바로 가기를 새 이름으로 옮기는 데만 쓰므로 지우지 않습니다.
+- **실행 파일 이름에 버전을 붙입니다**: `HoDol_Onmal_AI_v<버전>.exe`(2026-12-28 사용자 지시). 이름은 `onmal/version.py`의 `EXE`에서 나오고, 업데이트 뒤 `update.refresh_launcher()`가 새 이름으로 바꾸고 바로 가기를 옮긴 다음 옛 파일을 지웁니다. 손으로 이름을 바꾸지 않습니다.
 - 첫 버전은 **Ver 1.0**입니다.
-- 기능 수정이나 개선이 끝날 때마다 0.1씩 올립니다: Ver 1.0 → 1.1 → 1.2 …
+- **버전은 세 자리입니다**(2026-12-28 사용자 지시). 수정이 끝날 때마다 맨 뒤를 1 올리고, 9 다음은 앞자리를 올립니다: 1.3.3 → 1.3.4 … 1.3.9 → 1.4.0. 예전 1.32는 1.3.2와 같습니다.
+  - 1.29~1.32는 1.3.3을 1.32보다 낮게 보므로, `onmal_update.json`의 버전과 '켜졌음' 표시에는 예전 번호(1.33)를 계속 씁니다(`version.py`의 `OLD_VERSION`, `build.py`의 `old_number`). 태그·파일 이름·화면은 1.3.3입니다. 이 처리를 빼면 옛 버전 사용자가 업데이트를 받지 못합니다.
 - 메이저 버전(2.0 등)을 바꾸려면 사유와 계획을 먼저 보고하고 승인을 받습니다.
 - 프로그램 안 버전, 실행 파일 이름, 배포 파일 이름, GitHub Release 버전을 같게 맞춥니다.
-  - 예: `HoDol_Onmal_AI_v1.30_code.zip`, 태그 `v1.0`
+  - 예: `HoDol_Onmal_AI_v1.3.3_code.zip`, 태그 `v1.3.3`
 
 ## 2. 작업 폴더
 - 작업 폴더 이름 뒤에 최종 수정 날짜와 시각을 `YYYY-MM-DD_HH-mm` 형식으로 붙입니다.
@@ -84,8 +86,8 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 - 올리지 않는 것: 가상환경, 모델, 캐시, 빌드 결과물, `.dashboard/`, 로그, 비밀 정보, 대용량 샘플 음성·영상
 
 ## 3-1. 배포 형태 (사용자 결정 2026-12-14)
-배포 형태는 **EXE Portable**과 **Setup 설치 프로그램** 두 가지입니다. 구조는 Stacy LipSync AI와 같습니다.
-- 실행: `runtime\`(embeddable Python 3.12.10)과 `launcher\launcher.cs`로 만든 `StacyOnmalAI.exe`가 `runtime\pythonw.exe -m onmal`을 실행합니다. 상대 경로를 쓰므로 폴더째 옮겨도 됩니다.
+배포 형태는 **EXE Portable**과 **Setup 설치 프로그램** 두 가지입니다. 구조는 LipSync AI와 같습니다.
+- 실행: `runtime\`(embeddable Python 3.12.10)과 `launcher\launcher.cs`로 만든 `HoDol_Onmal_AI_v<버전>.exe`가 `runtime\pythonw.exe -m onmal`을 실행합니다. 상대 경로를 쓰므로 폴더째 옮겨도 됩니다.
 - runtime 만들기: `python installer/setup_runtime.py`
   - 버전을 고정한 목록은 `requirements.txt`입니다.
   - `qwen-asr`는 `requirements-nodeps.txt`에 따로 두고 의존성 없이 설치합니다.
@@ -94,8 +96,8 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 - 설치 프로그램 AppId GUID는 `244C8071-7E5B-463C-B350-AD8022F47A7B`입니다. 바꾸지 마세요. LipSync와 다른 값이어야 합니다.
 - 두 형태는 각각 따로 실행해 시험합니다. 시험하지 않은 형태는 완료로 보고하지 않습니다.
 - 캐시(`cache\`)와 모델(`models\`)은 작업 폴더 안에 둡니다. 두 폴더 모두 git에 올리지 않습니다.
-- **통합 Portable(Ver 1.28, 사용자 요청 2026-12-21)**: `dist\Portable\StacyOnmalAI_v<버전>_Portable_Full` 하나만 둡니다(중복 Portable·Setup 사본 없음). 모든 모델 + 맞춤 학습 환경(`tools\train\python` 내장 파이썬, `tools\train\llama.cpp-b13171`) + 학습용 원본(`models\train_base`) + MFA(`tools\mfa`)를 넣습니다. 갱신은 `python installer/build.py portable` 대신 작업기록 `2026-12-21_v1.28_통합Portable\portable_sync.py <작업폴더> <Portable> --apply`(바뀐 것만 복사, 사용자 자료·학습 결과는 그대로)를 씁니다. 버전을 올리면 폴더 이름의 버전도 바꿉니다.
-- 다른 PC 대응: 모든 경로는 프로그램 폴더 기준입니다. MFA 는 한글 경로에서 못 돌아서 `%ProgramData%\StacyOnmalAI\mfa_<경로 해시>` 연결 폴더를 자동으로 만들어 씁니다(`onmal/sync.py`). 하드웨어는 `onmal/hw.py` 가 감지합니다.
+- **통합 Portable(Ver 1.28, 사용자 요청 2026-12-21)**: `dist\Portable\HoDol_Onmal_AI_Portable_Full` 하나만 둡니다(중복 Portable·Setup 사본 없음). 모든 모델 + 맞춤 학습 환경(`tools\train\python` 내장 파이썬, `tools\train\llama.cpp-b13171`) + 학습용 원본(`models\train_base`) + MFA(`tools\mfa`)를 넣습니다. 갱신은 `python installer/build.py portable` 대신 작업기록 `2026-12-21_v1.28_통합Portable\portable_sync.py <작업폴더> <Portable> --apply`(바뀐 것만 복사, 사용자 자료·학습 결과는 그대로)를 씁니다. 폴더 이름에는 버전을 넣지 않습니다(프로그램이 스스로 업데이트하면 폴더 이름만 옛 버전으로 남음). 버전은 실행 파일 이름에서 봅니다.
+- 다른 PC 대응: 모든 경로는 프로그램 폴더 기준입니다. MFA 는 한글 경로에서 못 돌아서 `%ProgramData%\HoDol_Onmal_AI\mfa_<경로 해시>` 연결 폴더를 자동으로 만들어 씁니다(`onmal/sync.py`). 하드웨어는 `onmal/hw.py` 가 감지합니다.
 
 ## 3-4. 자동 업데이트 (Ver 1.29부터, 공통_작업지침.md 11절)
 - 확인·받기·검증은 `onmal/update.py`, 안내 창은 `onmal/gui.py`의 `UpdateNotice`, 교체·시작 확인·되돌리기는 `onmal/apply_update.py`(본체가 끝난 뒤 따로 돎), 도중에 꺼졌을 때의 복구는 `launcher/launcher.cs`가 맡습니다.

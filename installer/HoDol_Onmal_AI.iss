@@ -3,7 +3,7 @@
   #define AppVer "1.0"
 #endif
 #define AppName "HoDol Onmal AI"
-#define AppId "StacyOnmalAI"
+#define AppExe "HoDol_Onmal_AI_v" + AppVer + ".exe"
 [Setup]
 AppId={{244C8071-7E5B-463C-B350-AD8022F47A7B}
 AppName={#AppName}
@@ -25,7 +25,7 @@ DiskSpanning=yes
 DiskSliceSize=2000000000
 WizardStyle=modern
 SetupIconFile={#IconFile}
-UninstallDisplayIcon={app}\{#AppId}.exe
+UninstallDisplayIcon={app}\onmal\assets\app.ico
 UninstallDisplayName={#AppName}
 SetupLogging=yes
 
@@ -47,17 +47,22 @@ Source: "{#SrcDir}\models\*"; DestDir: "{app}\models"; Excludes: "\_backup\*,\_s
 Type: files; Name: "{group}\Stacy Onmal AI.lnk"
 Type: files; Name: "{group}\Stacy Onmal AI 제거.lnk"
 Type: files; Name: "{autodesktop}\Stacy Onmal AI.lnk"
+; 이전 버전의 실행 파일(이름에 버전이 들어가 덮어써지지 않는다)
+Type: files; Name: "{app}\StacyOnmalAI.exe"
+Type: files; Name: "{app}\HoDol_Onmal_AI_v*.exe"
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppId}.exe"; WorkingDir: "{app}"; IconFilename: "{app}\onmal\assets\app.ico"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\onmal\assets\app.ico"
 Name: "{group}\{#AppName} 제거"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppId}.exe"; WorkingDir: "{app}"; IconFilename: "{app}\onmal\assets\app.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\onmal\assets\app.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\runtime\python.exe"; Parameters: "-m onmal.verify --pause"; WorkingDir: "{app}"; Description: "설치된 AI 모델 무결성 검사(원본 해시와 비교, 1~3분)"; Flags: postinstall unchecked skipifsilent
-Filename: "{app}\{#AppId}.exe"; Description: "{#AppName} 실행"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "{#AppName} 실행"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
+; 자동 업데이트로 이름의 버전이 바뀐 실행 파일
+Type: files; Name: "{app}\HoDol_Onmal_AI_v*.exe"
 ; 실행 중 생기는 캐시/로그 정리. 자막 결과(output)은 사용자 데이터라 남긴다.
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\onmal"

@@ -1,5 +1,5 @@
 """배포 빌드: python installer/build.py [portable|setup|release|code|all]  (code = 프로그램 코드만 바뀐 업데이트 릴리스)
-1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/HoDol_Onmal_AI_v<버전>_Portable(기본 AI 모델 포함, 모두 실제 복사)
+1) HoDol_Onmal_AI_v<버전>.exe 컴파일(버전 정보 포함)  2) dist/Portable/HoDol_Onmal_AI_v<버전>_Portable(기본 AI 모델 포함, 모두 실제 복사)
 3) dist/Setup 설치 프로그램(2GB 이하 조각)  4) release: GitHub 릴리스용 파일(dist/Release/v<버전>)
    - Portable: 따로 풀리는 zip 여러 개(각 1.9GB 이하) + 2GB 넘는 모델 파일은 1.9GB 조각 + 복원 스크립트
    - 모든 파일의 SHA256SUMS.txt, 업데이트 정보 onmal_update.json
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from onmal.version import APP_ID, APP_NAME, AUTHOR, DIST_ID, VERSION  # noqa: E402
+from onmal.version import APP_NAME, AUTHOR, DIST_ID, EXE, VERSION  # noqa: E402
 
 CSC = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 ISCC = r"C:\Program Files\Inno Setup 7\ISCC.exe"
@@ -36,7 +36,7 @@ FULL_EXTRA = ["tools/train/python", "tools/train/llama.cpp-b13171", "tools/mfa/e
 
 def build_exe(dest: Path) -> Path:
     """csc.exe 는 ANSI 프로그램이라 '▶' 같은 문자가 든 경로를 못 읽는다 → ASCII 임시 폴더에서 컴파일."""
-    v4 = VERSION + ".0.0"
+    v4 = VERSION + ".0"
     with tempfile.TemporaryDirectory(prefix="onmal_build_") as td:
         shutil.copy(ROOT / "launcher" / "launcher.cs", Path(td) / "launcher.cs")
         shutil.copy(ROOT / "onmal" / "assets" / "app.ico", Path(td) / "app.ico")
@@ -44,7 +44,7 @@ def build_exe(dest: Path) -> Path:
             "using System.Reflection;\n"
             f'[assembly: AssemblyTitle("{APP_NAME}")]\n[assembly: AssemblyProduct("{APP_NAME}")]\n[assembly: AssemblyCompany("{AUTHOR}")]\n'
             f'[assembly: AssemblyVersion("{v4}")]\n[assembly: AssemblyFileVersion("{v4}")]\n', encoding="utf-8")
-        out = Path(td) / f"{APP_ID}.exe"
+        out = Path(td) / EXE
         subprocess.run([CSC, "-nologo", "-target:winexe", "-codepage:65001", "-reference:System.Windows.Forms.dll",
                         f"-win32icon:{Path(td) / 'app.ico'}", f"-out:{out}", str(Path(td) / "launcher.cs"), str(Path(td) / "info.cs")], check=True)
         dest.mkdir(parents=True, exist_ok=True)
@@ -70,7 +70,7 @@ def build_portable() -> None:
     for d in ("logs", "output", "config", "cache"):
         (PORTABLE / d).mkdir(exist_ok=True)
     copy_models(PORTABLE / "models")
-    build_exe(PORTABLE)
+    shutil.copy2(build_exe(PORTABLE), PORTABLE / "onmal" / "launcher.exe")      # 켤 때 옛 이름의 실행 파일과 바로 가기를 정리하는 데 쓴다
     print("Portable 완료:", PORTABLE)
 
 
@@ -121,7 +121,7 @@ def build_setup() -> None:
         sys.exit("먼저 portable 을 빌드하세요.")
     (ROOT / "dist" / "Setup").mkdir(parents=True, exist_ok=True)
     subprocess.run([ISCC, "/Q", f"/DAppVer={VERSION}", f"/DSrcDir={PORTABLE}", f"/DIconFile={ROOT / 'onmal' / 'assets' / 'app.ico'}",
-                    str(ROOT / "installer" / f"{APP_ID}.iss")], check=True, cwd=ROOT / "installer")
+                    str(ROOT / "installer" / f"{DIST_ID}.iss")], check=True, cwd=ROOT / "installer")
     print("Setup 완료:", ROOT / "dist" / "Setup")
 
 
@@ -160,7 +160,7 @@ def build_release() -> None:
     (out / "1_check_download.bat").write_bytes(run.format("-CheckOnly").encode("ascii"))
     (out / "2_restore_portable.bat").write_bytes(run.format("").encode("ascii"))
     (out / "onmal_update.json").write_text(json.dumps({
-        "app": {"version": VERSION, "date": __import__("onmal.version", fromlist=["x"]).RELEASE_DATE,
+        "app": {"version": old_number(VERSION), "date": __import__("onmal.version", fromlist=["x"]).RELEASE_DATE,
                 "notes": notes(), "page": f"https://github.com/lovseung/aionmal/releases/tag/v{VERSION}"}},
         ensure_ascii=False, indent=1), encoding="utf-8")
     files = sorted([f for f in out.iterdir() if f.is_file() and f.name != "SHA256SUMS.txt"] + setup, key=lambda f: f.name)
@@ -175,6 +175,11 @@ def build_release() -> None:
           f"{max(f.stat().st_size for f in files) / 2**30:.2f}GB → {out}")
 
 
+def old_number(v: str) -> str:
+    """업데이트 정보에 적는 예전 번호: 1.3.3 → 1.33. 1.29~1.32 가 새 버전으로 알아보게 한다(1.32 처럼 이미 두 자리면 그대로)."""
+    return "".join(v.rsplit(".", 1)) if v.count(".") == 2 else v
+
+
 def history() -> list[dict]:
     """CHANGELOG.md 의 버전별 '- '(주요)·'  - '(자세한 내역) 줄. 업데이트 안내 창이 지금 버전보다 새 것만 골라 보여 준다."""
     import re
@@ -182,7 +187,7 @@ def history() -> list[dict]:
     for part in ("\n" + (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")).split("\n## Ver ")[1:]:
         ver, date = re.match(r"([\d.]+) \(([\d-]+)\)", part).groups()
         lines = [ln.replace("**", "").replace("`", "") for ln in part.splitlines() if ln.startswith(("- ", "  - "))]
-        out.append({"version": ver, "date": date, "changes": [(ln if ln.startswith(" ") else ln[2:])[:300] for ln in lines]})
+        out.append({"version": old_number(ver), "date": date, "changes": [(ln if ln.startswith(" ") else ln[2:])[:300] for ln in lines]})
     return out
 
 
@@ -204,17 +209,23 @@ def build_code() -> None:
                 data = f.read_bytes()
                 if test and f.name == "version.py":
                     data = data.replace(f'"{VERSION}"'.encode(), f'"{ver}"'.encode())
+                if f.name == "version.py":      # 1.29~1.32 는 처음 나오는 VERSION 줄이 안내된 번호와 글자까지 같아야 받아들인다. 실제 값은 바로 뒤 줄
+                    data = data.replace(b"VERSION = ", f'VERSION = "{old_number(ver)}"\nVERSION = '.encode(), 1)
                 zf.writestr(f.relative_to(ROOT).as_posix(), data)
-        zf.write(build_exe(Path(td)), f"onmal/{APP_ID}.exe")
+        zf.write(build_exe(Path(td)), "onmal/launcher.exe")
     url = os.environ.get("ONMAL_TEST_URL") or f"https://github.com/lovseung/aionmal/releases/download/v{ver}/"
     from onmal.version import RELEASE_DATE
-    app = {"version": ver, "date": RELEASE_DATE, "notes": notes(), "history": history(),
+    app = {"version": old_number(ver), "date": RELEASE_DATE, "notes": notes(), "history": history(),
            "page": f"https://github.com/lovseung/aionmal/releases/tag/v{ver}",
            "code_zip": {"url": url + z.name, "size": z.stat().st_size, "sha256": sha256(z)}}
     if test:
-        app["history"].insert(0, {"version": ver, "date": RELEASE_DATE, "changes": ["시험용 변경 사항", "  - 시험용 자세한 내역"]})
+        app["history"].insert(0, {"version": old_number(ver), "date": RELEASE_DATE, "changes": ["시험용 변경 사항", "  - 시험용 자세한 내역"]})
     (out / "onmal_update.json").write_text(json.dumps({"app": app}, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "SHA256SUMS.txt").write_text("".join(f"{sha256(f)} *{f.name}\n" for f in sorted(out.glob("*[pn]"))), encoding="utf-8")
+    if not test:                      # 작업 폴더의 개발용 실행 파일도 이름의 버전을 맞춘다
+        for f in ROOT.glob(f"{DIST_ID}_v*.exe"):
+            f.unlink()
+        build_exe(ROOT)
     print("코드 릴리스 완료:", out)
 
 

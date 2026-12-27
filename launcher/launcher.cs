@@ -1,4 +1,4 @@
-// StacyOnmalAI.exe: 같은 폴더의 runtime\pythonw.exe 로 onmal 을 실행하는 작은 실행기(상대 경로, 폴더째 이동 가능)
+// HoDol_Onmal_AI_v<버전>.exe: 같은 폴더의 runtime\pythonw.exe 로 onmal 을 실행하는 작은 실행기(상대 경로, 폴더째 이동 가능)
 using System;
 using System.Diagnostics;
 using System.IO;

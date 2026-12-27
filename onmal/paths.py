@@ -1,4 +1,4 @@
-"""통합 폴더 기준 경로(Stacy LipSync AI 의 paths.py 방식). 폴더 전체를 옮겨도 동작하도록 이 파일 위치에서 계산한다.
+"""통합 폴더 기준 경로(LipSync AI 의 paths.py 방식). 폴더 전체를 옮겨도 동작하도록 이 파일 위치에서 계산한다.
 캐시·모델은 작업 폴더 안에 둔다(사용자 결정 2026-12-14). 전역 환경변수는 건드리지 않고 이 프로세스에만 설정한다."""
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import os
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+
+from .version import DIST_ID
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "bin"
@@ -24,7 +26,18 @@ def _writable(d: Path) -> bool:
 
 
 # 폴더가 쓰기 가능(Portable, 사용자 폴더 설치)이면 폴더 안에, 아니면(Program Files 설치) 사용자 데이터 폴더에 저장
-DATA = ROOT if _writable(ROOT / "logs") else Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "StacyOnmalAI"
+def _user_data() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+    new, old = base / DIST_ID, base / "StacyOnmalAI"          # old: 1.3.2 까지의 이름
+    if old.exists() and not new.exists():
+        try:
+            old.rename(new)
+        except OSError:
+            return old
+    return new
+
+
+DATA = ROOT if _writable(ROOT / "logs") else _user_data()
 CONFIG = DATA / "config"
 LOGS = DATA / "logs"
 CACHE = DATA / "cache"

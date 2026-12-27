@@ -1,4 +1,4 @@
-"""HoDol Onmal AI 아이콘 생성(onmal/assets/app.ico, app.png). 다시 만들 때만 실행. (Stacy LipSync AI make_icon.py 방식)
+"""HoDol Onmal AI 아이콘 생성(onmal/assets/app.ico, app.png). 다시 만들 때만 실행. (LipSync AI make_icon.py 방식)
 디자인: 주황→보라 그라데이션 둥근 사각형 + 흰 말풍선 + 말풍선 안 음성 파형 막대."""
 from pathlib import Path
 

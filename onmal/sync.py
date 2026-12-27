@@ -20,6 +20,7 @@ import numpy as np
 
 from . import paths
 from .asr import QWEN_LANG, SR, _free, _kept
+from .version import DIST_ID
 
 MFA_REAL = paths.ROOT / "tools" / "mfa"        # 프로그램 폴더 안(Portable 에 함께 들어감). ONMAL_MFA_ROOT 로 바꿀 수 있음
 MFA_MODEL = {"en": "english_mfa", "ja": "japanese_mfa"}
@@ -38,7 +39,7 @@ def _ascii_home() -> Path:
     """한글이 없는 실제 폴더(연결 폴더 아님). Kaldi 는 한글 경로를, MFA 는 연결 폴더를 거친 작업 경로를 못 쓴다(2026-12-20 실측)."""
     for c in (os.environ.get("ProgramData", ""), paths.ROOT.anchor):
         if c and c.isascii():
-            d = Path(c) / "StacyOnmalAI"
+            d = Path(c) / DIST_ID
             try:
                 d.mkdir(parents=True, exist_ok=True)
                 return d
@@ -55,12 +56,17 @@ def mfa_root() -> Path:
         return real
     import _winapi
     home = _ascii_home()
-    for old in home.glob("mfa_*"):      # 폴더를 옮겨 대상이 사라진 옛 연결 폴더 정리(링크만 지움)
-        if os.path.isjunction(old) and not old.exists():
+    before = home.with_name("StacyOnmalAI")          # 1.3.2 까지의 폴더 이름
+    for old in [*home.glob("mfa_*"), *before.glob("mfa_*")]:      # 폴더를 옮겨 대상이 사라졌거나 옛 이름 폴더에 있는 연결 폴더 정리(링크만 지움)
+        if os.path.isjunction(old) and (not old.exists() or (old.parent == before and Path(os.path.realpath(old)) == real)):
             try:
                 os.rmdir(old)
             except OSError:
                 pass
+    try:
+        before.rmdir()                  # 비었을 때만 지워짐
+    except OSError:
+        pass
     link = home / ("mfa_" + hashlib.sha1(str(real).lower().encode("utf-8")).hexdigest()[:10])
     if os.path.lexists(link):
         try:

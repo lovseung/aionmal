@@ -28,7 +28,7 @@ from .player import Player
 from .skin import Canvas, SkinDialog
 from .skin import load_cfg as skin_cfg
 from .wave import WavePanel
-from .version import APP_NAME, AUTHOR, RELEASE_DATE, VERSION
+from .version import APP_NAME, AUTHOR, OLD_VERSION, RELEASE_DATE, VERSION
 
 MEDIA_EXT = {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts", ".flv", ".mp3", ".wav", ".m4a", ".aac",
              ".flac", ".ogg", ".opus", ".wma", ".mka"}
@@ -378,7 +378,7 @@ class UpdateNotice(QDialog):
         t = QLabel("새 버전이 있습니다")
         t.setObjectName("title")
         v.addWidget(t)
-        v.addWidget(QLabel(f"지금 버전 {VERSION}  →  최신 버전 <b>{app['version']}</b>  ({app.get('date', '')})"))
+        v.addWidget(QLabel(f"지금 버전 {VERSION}  →  최신 버전 <b>{update.show(app['version'])}</b>  ({app.get('date', '')})"))
         row = QHBoxLayout()
         head = QLabel("주요 변경 사항")
         head.setObjectName("cardTitle")
@@ -428,7 +428,7 @@ class UpdateNotice(QDialog):
         row.addWidget(self.b_now)
         v.addLayout(row)
         tip = self.tip = QLabel("[나중에]를 누르면 다음에 켤 때 다시 알립니다. 건너뛰면 다음 새 버전이 나올 때, "
-                     "1주일간 표시하지 않으면 7일 뒤에 다시 알립니다. 머리글의 ‘업데이트’ 단추로는 언제든 업데이트할 수 있습니다.")
+                     "1주일간 표시하지 않으면 7일 뒤에 다시 알립니다. 머리글의 ‘업데이트 확인’ 단추로는 언제든 업데이트할 수 있습니다.")
         tip.setObjectName("hint")
         tip.setWordWrap(True)
         v.addWidget(tip)
@@ -442,7 +442,7 @@ class UpdateNotice(QDialog):
         out, hist = [], update.news(self.app)
         for h in hist:
             if len(hist) > 1:
-                out.append(f"<p style='margin:8px 0 2px 0'><b>Ver {escape(h['version'])}</b> ({escape(h.get('date', ''))})</p>")
+                out.append(f"<p style='margin:8px 0 2px 0'><b>Ver {update.show(h['version'])}</b> ({escape(h.get('date', ''))})</p>")
             for c in h["changes"]:
                 sub = c.startswith("  - ")
                 if self.detail or not sub:
@@ -631,7 +631,7 @@ class UpdateDialog(QDialog):
             found, keys = [], [k for k in models.CATALOG if models.installed(k)]
             try:
                 app = update.check_app(update.fetch_update_info(url))
-                log(f"프로그램: {'새 버전 ' + app['version'] if app else '최신 버전입니다'} (현재 {VERSION})")
+                log(f"프로그램: {'새 버전 ' + update.show(app['version']) if app else '최신 버전입니다'} (현재 {VERSION})")
                 if app:
                     found.append({"kind": "app", "app": app})
             except Exception as e:  # noqa: BLE001
@@ -668,7 +668,7 @@ class UpdateDialog(QDialog):
             it["cb"] = cb
             if it["kind"] == "app":
                 a = it["app"]
-                vals = ["프로그램", APP_NAME, VERSION, a["version"],
+                vals = ["프로그램", APP_NAME, VERSION, update.show(a["version"]),
                         f"{a.get('code_zip', {}).get('size', 0) / 2**20:.1f}MB" if a.get("code_zip") else "새 설치 파일 필요",
                         " / ".join(a.get("notes", []))]
             else:
@@ -694,7 +694,7 @@ class UpdateDialog(QDialog):
         lines = []
         for it in chosen:
             if it["kind"] == "app":
-                lines.append(f"· 프로그램 {VERSION} → {it['app']['version']}")
+                lines.append(f"· 프로그램 {VERSION} → {update.show(it['app']['version'])}")
             else:
                 u = it["upd"]
                 lines.append(f"· {u['name']} {u['current']} → {u['new']} ({u['size'] / 2**20:.1f}MB)")
@@ -963,12 +963,12 @@ class Main(QMainWindow):
         """화면이 뜨자마자 업데이트 실행기에 '켜졌음'을 알린다."""
         mark = os.environ.pop("ONMAL_UPDATE_MARK", "")
         if mark:
-            Path(mark).write_text(VERSION, encoding="utf-8")
+            Path(mark).write_text(OLD_VERSION, encoding="utf-8")
 
     def after_start(self):
         """main() 이 화면을 띄운 뒤 부른다: 업데이트 결과를 보여 주고, 새 버전을 확인한다."""
         res = os.environ.pop("ONMAL_UPDATE_RESULT", "")
-        update.refresh_launcher()
+        threading.Thread(target=update.refresh_launcher, daemon=True).start()
         if res == "ok":
             self.log(f"[업데이트] Ver {VERSION} 로 업데이트했습니다.")
             self.statusBar().showMessage(f"Ver {VERSION} 로 업데이트했습니다.", 15000)
@@ -1506,7 +1506,7 @@ class Main(QMainWindow):
         self.log("화면 배치를 처음 상태로 되돌렸습니다.")
 
     def ensure_on_screen(self):
-        """모니터가 빠졌거나 해상도가 바뀌어 창이 화면 밖이면 주 모니터 안으로 옮긴다(Stacy LipSync AI 방식)."""
+        """모니터가 빠졌거나 해상도가 바뀌어 창이 화면 밖이면 주 모니터 안으로 옮긴다(LipSync AI 방식)."""
         fr = self.frameGeometry()
         title = QRect(fr.left(), fr.top(), fr.width(), 40)
         if any(sc.availableGeometry().intersected(title).width() >= 120 for sc in QGuiApplication.screens()):

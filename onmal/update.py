@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path
 
 from . import models, paths
-from .version import VERSION
+from .version import DIST_ID, EXE, VERSION
 
 DEFAULT_UPDATE_URL = "https://github.com/lovseung/aionmal/releases/latest/download/onmal_update.json"
 SKIP = (".cache",)                      # 내려받기 도구의 기록 폴더는 검사·배포 대상이 아니다
@@ -45,7 +45,13 @@ def git_blob_sha1(f: Path) -> str:
 
 
 def vtuple(v: str) -> tuple:
-    return tuple(int(x) for x in str(v).split(".") if x.isdigit())
+    """예전 번호 방식도 같은 버전으로 본다: 1.32 = 1.3.2"""
+    t = tuple(int(x) for x in str(v).split(".") if x.isdigit())
+    return (t[0], *divmod(t[1], 10)) if len(t) == 2 else t
+
+
+def show(v: str) -> str:
+    return ".".join(map(str, vtuple(v)))
 
 
 def model_files(d: Path) -> list[Path]:
@@ -274,7 +280,7 @@ def _cleanup(*dirs: Path) -> None:
 def fetch_update_info(url: str, timeout: float = 15) -> dict:
     if not _safe_url(url):
         raise RuntimeError("https:// 로 시작하는 주소만 쓸 수 있습니다.")
-    req = urllib.request.Request(url, headers={"User-Agent": "StacyOnmalAI-updater"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"{DIST_ID}-updater"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         if not _safe_url(r.geturl()):
             raise RuntimeError("안전하지 않은 주소로 넘겨져 받지 않았습니다.")
@@ -338,8 +344,8 @@ def prepare_code_update(app: dict, progress=None, log=print, cancelled=lambda: F
     work = Path(tempfile.mkdtemp(prefix="x_", dir=base))
     try:
         zf = work / "code.zip"
-        log(f"받는 중: Ver {app['version']} ({cz.get('size', 0) / 2**20:.1f}MB)")
-        req = urllib.request.Request(cz["url"], headers={"User-Agent": "StacyOnmalAI-updater"})
+        log(f"받는 중: Ver {show(app['version'])} ({cz.get('size', 0) / 2**20:.1f}MB)")
+        req = urllib.request.Request(cz["url"], headers={"User-Agent": f"{DIST_ID}-updater"})
         got = 0
         with urllib.request.urlopen(req, timeout=20) as r, open(zf, "wb") as out:
             if not _safe_url(r.geturl()):
@@ -359,8 +365,8 @@ def prepare_code_update(app: dict, progress=None, log=print, cancelled=lambda: F
             z.extractall(work)
         new = work / "onmal"
         m = re.search(r'^VERSION = "([\d.]+)"', (new / "version.py").read_text(encoding="utf-8"), re.M)
-        if not m or m[1] != app["version"] or not (new / "__main__.py").exists():
-            raise RuntimeError(f"업데이트 파일 버전({m and m[1]})이 안내된 버전({app['version']})과 다릅니다.")
+        if not m or vtuple(m[1]) != vtuple(app["version"]) or not (new / "__main__.py").exists():
+            raise RuntimeError(f"업데이트 파일 버전({m and show(m[1])})이 안내된 버전({show(app['version'])})과 다릅니다.")
         zf.unlink()
         return new
     except BaseException:
@@ -372,17 +378,39 @@ def launch_apply(stage: Path, version: str) -> None:
     """업데이트 실행기를 켠다. 부른 쪽은 바로 프로그램을 끝내야 한다."""
     exe = paths.ROOT / "_update" / "apply_update.py"
     shutil.copy2(Path(__file__).with_name("apply_update.py"), exe)
-    subprocess.Popen([str(paths.ROOT / "runtime" / "pythonw.exe"), str(exe), str(paths.ROOT), str(stage), VERSION, version, str(os.getpid())],
+    subprocess.Popen([str(paths.ROOT / "runtime" / "pythonw.exe"), str(exe), str(paths.ROOT), str(stage), VERSION, version, str(os.getpid()), show(version)],
                      cwd=paths.ROOT)
 
 
+# 바탕 화면·시작 메뉴·작업 표시줄의 바로 가기가 옛 실행 파일을 가리키면 새 파일로 바꾼다. 하나라도 못 바꾸면 오류로 끝난다(옛 파일을 남김)
+_LINKS = r"""$ErrorActionPreference = 'Stop'; $old = $env:ONMAL_OLD_EXE -split '\|'; $sh = New-Object -ComObject WScript.Shell
+$dirs = @('Desktop', 'Programs', 'CommonDesktopDirectory', 'CommonPrograms' | ForEach-Object { [Environment]::GetFolderPath($_) }) + "$env:APPDATA\Microsoft\Internet Explorer\Quick Launch"
+foreach ($f in @(Get-ChildItem -LiteralPath ($dirs | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) -Filter *.lnk -Recurse -ErrorAction SilentlyContinue)) {
+    $l = $sh.CreateShortcut($f.FullName); if ($old -notcontains $l.TargetPath) { continue }
+    if ($old -contains ($l.IconLocation -replace ',-?\d+$')) { $l.IconLocation = "$env:ONMAL_NEW_EXE,0" }
+    $l.TargetPath = $env:ONMAL_NEW_EXE; $l.Save()
+    $n = $f.Name -replace '^Stacy Onmal', 'HoDol Onmal'
+    if ($n -ne $f.Name -and $f.FullName -notlike '*User Pinned*' -and -not (Test-Path -LiteralPath (Join-Path $f.DirectoryName $n))) { Rename-Item -LiteralPath $f.FullName -NewName $n }
+}"""
+
+
 def refresh_launcher() -> None:
-    """업데이트에 함께 온 실행기(StacyOnmalAI.exe)가 다르면 바꾼다. 못 바꿔도 다음에 다시 한다."""
-    src, dst = Path(__file__).with_name("StacyOnmalAI.exe"), paths.ROOT / "StacyOnmalAI.exe"
+    """업데이트에 함께 온 실행기를 버전이 붙은 이름(HoDol_Onmal_AI_v<버전>.exe)으로 놓고, 바로 가기를 옮긴 뒤 옛 실행 파일을 지운다.
+    중간에 못 하면 옛 파일이 그대로 남아 계속 쓸 수 있고, 다음에 켤 때 다시 한다."""
+    src, dst = Path(__file__).with_name("launcher.exe"), paths.ROOT / EXE
+    if not src.exists():                       # 개발 폴더
+        return
     try:
-        if src.exists() and dst.exists() and src.read_bytes() != dst.read_bytes():
+        if not dst.exists() or src.read_bytes() != dst.read_bytes():
             tmp = dst.with_suffix(".new")
             shutil.copy2(src, tmp)
             os.replace(tmp, dst)
-    except OSError:
+        old = [p for p in paths.ROOT.glob("*.exe") if p != dst and re.fullmatch(rf"StacyOnmalAI|{DIST_ID}_v[\d.]+", p.stem)]
+        if old:
+            env = {**os.environ, "ONMAL_OLD_EXE": "|".join(map(str, old)), "ONMAL_NEW_EXE": str(dst)}
+            subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _LINKS], env=env, check=True,
+                           capture_output=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+            for p in old:
+                p.unlink()
+    except (OSError, subprocess.SubprocessError):
         pass

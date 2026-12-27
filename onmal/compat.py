@@ -10,12 +10,14 @@ import tempfile
 import types
 from pathlib import Path
 
+from .version import DIST_ID
+
 
 def ascii_dir(name: str) -> Path | None:
     """쓰기 가능한 ASCII 전용 폴더. 사용자 이름이 한글이어도 되도록 후보를 차례로 시험."""
     cands = [Path(tempfile.gettempdir()), Path(os.environ.get("PUBLIC", r"C:\Users\Public")), Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))]
     for c in cands:
-        d = c / "StacyOnmalAI" / name
+        d = c / DIST_ID / name
         if str(d).isascii():
             try:
                 d.mkdir(parents=True, exist_ok=True)

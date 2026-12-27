@@ -80,5 +80,5 @@ foreach ($m in Get-ChildItem (Join-Path $top "models") -Directory) {
 Write-Progress -Activity "모델 파일 검사(SHA-256)" -Completed
 if ($bad) { Fail ("모델 파일 문제 " + $bad.Count + "개: " + ($bad -join ", ")) }
 Say "`n복원 완료: $($manifest.top) (모델 파일 $n 개 모두 정상)" Green
-Say "그 폴더의 StacyOnmalAI.exe 를 실행하세요. 받은 zip·조각 파일은 이제 지워도 됩니다." Green
+Say "그 폴더의 HoDol_Onmal_AI_v(버전).exe 를 실행하세요. 받은 zip·조각 파일은 이제 지워도 됩니다." Green
 if (-not $env:ONMAL_NOPAUSE) { Read-Host "`n창을 닫으려면 Enter 키를 누르세요" }

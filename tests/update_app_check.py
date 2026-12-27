@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from onmal import apply_update, paths, update  # noqa: E402
-from onmal.version import VERSION  # noqa: E402
+from onmal.version import OLD_VERSION, VERSION  # noqa: E402
 
 NEW = "99.1"
 base = Path(tempfile.mkdtemp(prefix="onmal_upd_"))
@@ -75,6 +75,13 @@ ok("1시간 안에는 다시 요청하지 않음", len(hits) == n)
 ok("건너뛴 버전의 내역도 포함, 지금 버전 이하는 뺌", [h["version"] for h in update.news(app)] == [NEW, "99.0"])
 ok("같은 버전이면 알리지 않음", update.check_app({"app": {"version": VERSION}}) is None)
 ok("1.9 보다 1.29 가 새 버전", update.vtuple("1.29") > update.vtuple("1.9"))
+sys.path.insert(0, str(ROOT / "installer"))
+from build import old_number  # noqa: E402
+seq = ["1.9", "1.10", "1.29", "1.32", "1.3.3", "1.3.9", "1.4.0", "1.9.9", "2.0.0", "2.0.1"]
+ok("번호 방식이 바뀌어도 순서가 맞음", all(update.vtuple(a) < update.vtuple(b) for a, b in zip(seq, seq[1:])))
+ok("안내하는 번호 = 켜졌음 표시 = 같은 버전", old_number(VERSION) == OLD_VERSION and update.vtuple(OLD_VERSION) == update.vtuple(VERSION) and update.show(OLD_VERSION) == VERSION)
+before = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731    1.29~1.32 의 비교 방식
+ok("1.32 도 새 번호를 새 버전으로 봄", all(before(old_number(v)) > before("1.32") for v in seq[4:]))
 
 for label, cz in (("손상 파일", dict(good, sha256="0" * 64)), ("버전 불일치", make("wrong", "99.2")), ("폴더 밖 경로", make("evil", NEW, "../evil.txt")),
                   ("http 주소", dict(good, url="http://example.com/a.zip")), ("없는 파일", dict(good, url=url + "none.zip"))):
@@ -112,7 +119,7 @@ def swap(started):
             Path(env["ONMAL_UPDATE_MARK"]).write_text(NEW, encoding="utf-8")
         return P(started)
     apply_update.start = start
-    return apply_update.run(fake, stage, VERSION, NEW, 0)
+    return apply_update.run(fake, stage, VERSION, NEW, 0, NEW)
 
 
 ok("켜지지 않는 새 버전 → 되돌림: " + (r := swap(False)), r and ver() == VERSION and not (fake / "_update" / "backup.txt").exists())
