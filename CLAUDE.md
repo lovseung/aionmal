@@ -97,6 +97,13 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 - **통합 Portable(Ver 1.28, 사용자 요청 2026-12-21)**: `dist\Portable\StacyOnmalAI_v<버전>_Portable_Full` 하나만 둡니다(중복 Portable·Setup 사본 없음). 모든 모델 + 맞춤 학습 환경(`tools\train\python` 내장 파이썬, `tools\train\llama.cpp-b13171`) + 학습용 원본(`models\train_base`) + MFA(`tools\mfa`)를 넣습니다. 갱신은 `python installer/build.py portable` 대신 작업기록 `2026-12-21_v1.28_통합Portable\portable_sync.py <작업폴더> <Portable> --apply`(바뀐 것만 복사, 사용자 자료·학습 결과는 그대로)를 씁니다. 버전을 올리면 폴더 이름의 버전도 바꿉니다.
 - 다른 PC 대응: 모든 경로는 프로그램 폴더 기준입니다. MFA 는 한글 경로에서 못 돌아서 `%ProgramData%\StacyOnmalAI\mfa_<경로 해시>` 연결 폴더를 자동으로 만들어 씁니다(`onmal/sync.py`). 하드웨어는 `onmal/hw.py` 가 감지합니다.
 
+## 3-4. 자동 업데이트 (Ver 1.29부터, 공통_작업지침.md 11절)
+- 확인·받기·검증은 `onmal/update.py`, 안내 창은 `onmal/gui.py`의 `UpdateNotice`, 교체·시작 확인·되돌리기는 `onmal/apply_update.py`(본체가 끝난 뒤 따로 돎), 도중에 꺼졌을 때의 복구는 `launcher/launcher.cs`가 맡습니다.
+- 업데이트는 `onmal` 폴더(코드)만 바꿉니다. 모델과 `runtime`은 그대로입니다. **`requirements*.txt`가 바뀌는 버전은 `code`로 내면 안 되고** 전체 파일을 내야 합니다.
+- 코드만 바뀐 릴리스: `python installer/build.py code` → `dist/Release/v<버전>/`의 zip·`onmal_update.json`·`SHA256SUMS.txt`를 모두 올립니다. 변경 사항은 CHANGELOG.md에서 읽습니다(`- ` 주요 변경 사항, `  - ` 자세한 내역. 안내 창에 그대로 보이므로 쉬운 말로 짧게).
+- `onmal_update.json`의 기존 항목은 지우거나 뜻을 바꾸지 않습니다. 이미 배포된 옛 버전이 읽습니다.
+- 시험: `tests/update_app_check.py`, `tests/update_notice_check.py`, `tests/update_e2e.ps1`(시험용 Portable 폴더에서만. 공개 뒤 `-Real`로 실제 업데이트까지 확인).
+
 ## 3-2. 사용자 가이드 (사용자 요청 2026-12-17)
 - 통합 사용자 가이드는 루트의 `USER_GUIDE.md`, 그림은 `docs/guide_images/`입니다.
 - 버전을 올릴 때마다 가이드의 맨 위 버전, '9. 버전별 변경 이력', 바뀐 기능의 사용 방법을 함께 고칩니다. 화면이 바뀌면 그림도 다시 찍습니다.

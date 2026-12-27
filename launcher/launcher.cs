@@ -6,6 +6,33 @@ using System.Windows.Forms;
 
 static class Launcher
 {
+    // 업데이트가 새 버전이 켜진 것을 확인하기 전에 꺼졌으면 _update\backup.txt 에 보관 위치가 남아 있다 → 이전 버전으로 되돌림.
+    // _update\lock 을 업데이트 실행기가 잡고 있으면 진행 중이므로 건드리지 않는다.
+    static void Recover(string dir)
+    {
+        string upd = Path.Combine(dir, "_update"), note = Path.Combine(upd, "backup.txt"), cur = Path.Combine(dir, "onmal");
+        for (int i = 0; i < 60 && File.Exists(note); i++)
+        {
+            try
+            {
+                using (new FileStream(Path.Combine(upd, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                {
+                    if (!File.Exists(note)) return;
+                    string old = Path.Combine(dir, File.ReadAllText(note).Trim());
+                    if (Directory.Exists(old) && !(Directory.Exists(cur) && File.Exists(Path.Combine(upd, "started.txt"))))
+                    {
+                        if (Directory.Exists(cur)) Directory.Move(cur, old + "_중단본_" + DateTime.Now.ToString("HHmmss"));
+                        Directory.Move(old, cur);
+                    }
+                    File.Delete(note);
+                    return;
+                }
+            }
+            catch (Exception) { if (Directory.Exists(cur)) return; }
+            System.Threading.Thread.Sleep(500);          // 바꾸는 중이거나 백신이 잡고 있음
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -17,6 +44,7 @@ static class Launcher
                 "Stacy Onmal AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+        Recover(dir);
         var psi = new ProcessStartInfo(py, "-m onmal")
         {
             WorkingDirectory = dir,

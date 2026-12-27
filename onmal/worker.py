@@ -75,7 +75,8 @@ def run(job: dict) -> dict:
         if job.get("diarize"):
             from . import diarize
             if not diarize.available():
-                emit(t="log", msg="화자 분리 모델이 없어 화자 구분을 건너뜁니다(모델 창에서 ‘화자 분리’ 받기).")
+                emit(t="log", msg="화자 분리 모델이 없어 화자 구분을 건너뜁니다(모델 창에서 ‘화자 분리’ 받기)." if diarize.supported() else
+                     "이 설치본에는 화자 분리에 필요한 실행 파일이 없어 화자 구분을 건너뜁니다.")
             else:
                 emit(t="stage", stage="diar")
                 t0 = time.time()
@@ -249,6 +250,7 @@ def run_sync(job: dict, work: Path, stopped) -> dict:
 
 # 라이브러리(torch·transformers·파일 시스템)가 낸 영어 오류 앞에 한국어 설명을 붙인다. 원문은 원인 추적용으로 괄호 뒤에 남긴다.
 KO_ERRORS = [
+    (("No module named",), "이 기능에 필요한 실행 파일이 이 설치본에 없습니다. Ver 1.2 전체 파일을 받아 업데이트한 경우 화자 분리·일본어 전용 인식·정밀 싱크 정렬은 쓸 수 없습니다. 다른 모델을 골라 주세요."),
     (("out of memory", "CUDA_ERROR_OUT_OF_MEMORY"), "GPU 메모리가 부족합니다. 다른 프로그램을 닫거나 처리 장치를 CPU 로 바꿔 다시 시도하세요."),
     (("No space left", "Errno 28"), "디스크 공간이 부족합니다. 공간을 확보한 뒤 다시 시도하세요."),
     (("Permission denied", "Errno 13", "Access is denied"), "파일에 접근할 권한이 없습니다. 다른 프로그램이 파일을 쓰고 있지 않은지 확인하세요."),

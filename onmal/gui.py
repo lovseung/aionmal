@@ -7,7 +7,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QProcess, QRect, QSettings, Qt, QThread, QTimer, Signal
@@ -15,7 +17,7 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence,
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                                QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyledItemDelegate,
-                               QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
+                               QStyle, QTableWidget, QTableWidgetItem, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 from . import corrections, edit, hw, lora, media, models, paths, prompt_ui, subtitle, update
 from .editpanel import EditPanel, passes
@@ -263,6 +265,13 @@ class FileList(QListWidget):
         self.dropped.emit([u.toLocalFile() for u in e.mimeData().urls()])
 
 
+THREADS = weakref.WeakSet()       # 모델 받기·검사·업데이트 스레드. 도는 중이면 프로그램을 다시 켜지 않는다
+
+
+def bg_busy(ms: int = 0) -> bool:
+    return any(not t.wait(ms) for t in list(THREADS) if t.isRunning())
+
+
 class Downloader(QThread):
     """모델 내려받기(HF). 사용자 환경에 HF_HUB_OFFLINE=1 이 있어도 이 작업에서만 끈다."""
     done = Signal(str, str)        # key, 오류('' = 성공)
@@ -270,6 +279,7 @@ class Downloader(QThread):
     def __init__(self, key: str):
         super().__init__()
         self.key = key
+        THREADS.add(self)
 
     def run(self):
         try:
@@ -288,6 +298,7 @@ class Task(QThread):
     def __init__(self, fn):
         super().__init__()
         self.fn = fn
+        THREADS.add(self)
 
     def run(self):
         try:
@@ -318,6 +329,156 @@ def run_selftest(key: str, log) -> bool:
             log(m.get("msg", ""))
         ok = ok or (m.get("t") == "result" and (m.get("selftest") or {}).get("ok"))
     return bool(ok)
+
+
+class UpdateNotice(QDialog):
+    """켤 때 새 버전이 있으면 뜨는 안내 창. 무엇을 골라도 지금 버전을 그대로 쓸 수 있다."""
+
+    def __init__(self, win: "Main", app: dict):
+        super().__init__(win)
+        self.win, self.app, self.task, self.stop, self.detail = win, app, None, False, False
+        self.setWindowTitle(f"업데이트 안내 — {APP_NAME}")
+        self.resize(620, 520)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 18)
+        v.setSpacing(10)
+        t = QLabel("새 버전이 있습니다")
+        t.setObjectName("title")
+        v.addWidget(t)
+        v.addWidget(QLabel(f"지금 버전 {VERSION}  →  최신 버전 <b>{app['version']}</b>  ({app.get('date', '')})"))
+        row = QHBoxLayout()
+        head = QLabel("주요 변경 사항")
+        head.setObjectName("cardTitle")
+        row.addWidget(head)
+        row.addStretch()
+        self.b_detail = QPushButton("자세한 내역 보기")
+        self.b_detail.setToolTip("업데이트하기 전에 세부 변경 사항까지 봅니다.")
+        self.b_detail.clicked.connect(self.toggle)
+        row.addWidget(self.b_detail)
+        v.addLayout(row)
+        self.notes = QTextBrowser()
+        self.notes.setAccessibleName("변경 사항")
+        v.addWidget(self.notes, 1)
+        self.warn = QLabel("업데이트하면 프로그램이 다시 켜지면서 열어 둔 파일 목록이 비워집니다. 고친 자막은 저장되어 있어 파일을 다시 추가하면 이어집니다.")
+        self.warn.setWordWrap(True)
+        self.auto = bool(app.get("code_zip"))    # False: 새 설치 파일을 직접 받아야 하는 업데이트
+        self.warn.setVisible(self.auto and bool(win.files))
+        v.addWidget(self.warn)
+        self.state = QLabel("설정·AI 모델·자막은 그대로 둡니다. 끝나면 프로그램이 다시 켜집니다." if self.auto else
+                            "이번에는 새 설치 파일을 직접 받아야 합니다. [지금 업데이트]를 누르면 받는 페이지가 열립니다.")
+        self.state.setObjectName("hint")
+        self.state.setWordWrap(True)
+        v.addWidget(self.state)
+        self.bar = QProgressBar()
+        self.bar.hide()
+        v.addWidget(self.bar)
+        row = QHBoxLayout()
+        self.b_skip = QPushButton("이 버전 건너뛰기")
+        self.b_skip.setToolTip("다음 새 버전이 나올 때까지 알리지 않습니다.")
+        self.b_skip.clicked.connect(self.skip)
+        self.b_week = QPushButton("1주일간 표시하지 않음")
+        self.b_week.setToolTip("7일 동안 새 버전을 확인하지도 알리지도 않습니다.")
+        self.b_week.clicked.connect(self.week)
+        self.b_later = QPushButton("나중에")
+        self.b_later.setToolTip("지금 버전을 그대로 쓰고, 다음에 켤 때 다시 알립니다.")
+        self.b_later.clicked.connect(self.reject)
+        self.b_now = QPushButton("지금 업데이트")
+        self.b_now.setObjectName("primary")
+        self.b_now.setToolTip("새 버전을 받아 확인한 뒤 프로그램을 다시 켭니다." if self.auto else "새 설치 파일을 받는 페이지를 엽니다.")
+        self.b_now.clicked.connect(self.now)
+        for b in (self.b_detail, self.b_skip, self.b_week, self.b_later, self.b_now):
+            b.setAutoDefault(False)
+        row.addWidget(self.b_skip)
+        row.addWidget(self.b_week)
+        row.addStretch()
+        row.addWidget(self.b_later)
+        row.addWidget(self.b_now)
+        v.addLayout(row)
+        tip = self.tip = QLabel("[나중에]를 누르면 다음에 켤 때 다시 알립니다. 건너뛰면 다음 새 버전이 나올 때, "
+                     "1주일간 표시하지 않으면 7일 뒤에 다시 알립니다. 머리글의 ‘업데이트’ 단추로는 언제든 업데이트할 수 있습니다.")
+        tip.setObjectName("hint")
+        tip.setWordWrap(True)
+        v.addWidget(tip)
+        c = DARK if win.theme == "dark" else LIGHT
+        self.setStyleSheet(f"QPushButton:focus, QPushButton#primary:focus {{ border: 2px solid {c['white']}; }}")      # 키보드로 옮길 때 잘 보이게
+        self.fill()
+        self.notes.setFocus()                    # 글자를 치던 중에 떠도 Enter·Space 가 단추를 누르지 않게
+
+    def fill(self):
+        from html import escape
+        out, hist = [], update.news(self.app)
+        for h in hist:
+            if len(hist) > 1:
+                out.append(f"<p style='margin:8px 0 2px 0'><b>Ver {escape(h['version'])}</b> ({escape(h.get('date', ''))})</p>")
+            for c in h["changes"]:
+                sub = c.startswith("  - ")
+                if self.detail or not sub:
+                    out.append(f"<p style='margin:2px 0 2px {30 if sub else 14}px; text-indent:-12px'>{'–' if sub else '·'}&nbsp;&nbsp;{escape(c[4:] if sub else c)}</p>")
+        self.notes.setHtml("".join(out))
+
+    def toggle(self):
+        self.detail = not self.detail
+        self.b_detail.setText("간단히 보기" if self.detail else "자세한 내역 보기")
+        self.fill()
+
+    def skip(self):
+        self.win.settings.setValue("update/skip", self.app["version"])
+        self.win.log(f"[업데이트] Ver {self.app['version']} 은 건너뜁니다. 다음 새 버전이 나오면 알려 드립니다.")
+        self.reject()
+
+    def week(self):
+        self.win.settings.setValue("update/snooze_until", int(time.time()) + 7 * 86400)
+        self.win.log("[업데이트] 7일 동안 새 버전을 알리지 않습니다.")
+        self.reject()
+
+    def now(self):
+        if not self.auto:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl(self.app.get("page", "https://github.com/lovseung/aionmal/releases/latest")))
+            self.state.setText("이번 업데이트는 새 설치 파일이 필요합니다. 열린 페이지에서 받아 주세요.")
+            return
+        for b in (self.b_now, self.b_skip, self.b_week):
+            b.setEnabled(False)
+        self.stop = False
+        self.tip.hide()
+        self.state.setStyleSheet("")
+        self.b_later.setText("취소")
+        self.b_later.setToolTip("받기를 멈추고 지금 버전을 그대로 씁니다.")
+        self.state.setText("내려받는 중입니다. 다 받으면 프로그램이 닫혔다가 새 버전으로 다시 켜집니다.")
+        self.bar.setRange(0, 0)
+        self.bar.show()
+        self.task = Task(lambda log, prog: update.prepare_code_update(self.app, prog, log, lambda: self.stop))
+        self.task.logged.connect(lambda m: self.win.log("[업데이트] " + m))
+        self.task.prog.connect(lambda d, n: (self.bar.setRange(0, n), self.bar.setValue(d)))
+        self.task.done.connect(self.ready)
+        self.task.start()
+
+    def ready(self, stage, err):
+        self.task = None
+        if stage and not self.stop:
+            self.accept()
+            self.win.restart_into(stage, self.app["version"])
+            return
+        self.bar.hide()
+        self.b_later.setText("나중에")
+        self.b_later.setToolTip("지금 버전을 그대로 쓰고, 다음에 켤 때 다시 알립니다.")
+        self.b_later.setEnabled(True)
+        for b in (self.b_now, self.b_skip, self.b_week):
+            b.setEnabled(True)
+        self.tip.show()
+        self.state.setText("내려받기를 취소했습니다." if self.stop else "업데이트하지 못했습니다. " + err)
+        if not self.stop:
+            self.state.setStyleSheet(f"color: {(DARK if self.win.theme == 'dark' else LIGHT)['text']}; font-weight: 700;")
+        self.win.log("[업데이트] " + self.state.text())
+
+    def reject(self):
+        if self.task:                            # 받는 중이면 창을 닫는 대신 받기를 멈춘다
+            self.stop = True
+            self.b_later.setEnabled(False)
+            self.state.setText("취소하는 중입니다…")
+            return
+        super().reject()
 
 
 class UpdateDialog(QDialog):
@@ -400,6 +561,12 @@ class UpdateDialog(QDialog):
             return
         super().closeEvent(e)
 
+    def reject(self):                      # Esc 도 닫기 단추와 같게
+        if self.task and self.task.isRunning():
+            QMessageBox.information(self, "업데이트", "업데이트가 진행 중입니다. 끝난 뒤에 닫아 주세요.")
+            return
+        super().reject()
+
     # ----- 확인 -----
     def check(self):
         url = self.url.text().strip()
@@ -477,7 +644,9 @@ class UpdateDialog(QDialog):
                 u = it["upd"]
                 lines.append(f"· {u['name']} {u['current']} → {u['new']} ({u['size'] / 2**20:.1f}MB)")
         if QMessageBox.question(self, "업데이트 설치", "다음 항목을 설치할까요?\n\n" + "\n".join(lines)
-                                + "\n\n기존 버전은 지우지 않고 보관합니다. 설치 뒤 검사에 실패하면 이전 버전으로 되돌립니다.") != QMessageBox.Yes:
+                                + "\n\n기존 버전은 지우지 않고 보관합니다. 설치 뒤 검사에 실패하면 이전 버전으로 되돌립니다."
+                                + ("\n\n프로그램이 다시 켜지면서 열어 둔 파일 목록이 비워집니다. 고친 자막은 저장되어 있어 파일을 다시 추가하면 이어집니다."
+                                   if self.win.files and any(it["kind"] == "app" for it in chosen) else "")) != QMessageBox.Yes:
             return
 
         def work(log, prog):
@@ -499,9 +668,10 @@ class UpdateDialog(QDialog):
                         update.rollback_model(u["key"], backup, log=log)
                         res.append((u["name"], False))
                 else:
-                    update.apply_code_update(it["app"], progress=prog, log=log)
-                    res.append(("프로그램", True))
+                    self.stage = (update.prepare_code_update(it["app"], progress=prog, log=log), it["app"]["version"])
+                    res.append(("프로그램 새 버전 받기", True))
             return res
+        self.stage = None
         self.start(work, self.on_applied)
 
     def on_applied(self, res, err):
@@ -515,8 +685,10 @@ class UpdateDialog(QDialog):
         self.t.setRowCount(0)
         self.b_apply.setEnabled(False)
         self.win.refresh_choices()
-        restart = any(n == "프로그램" and ok for n, ok in res)
-        QMessageBox.information(self, "업데이트 결과", msg + ("\n\n프로그램을 다시 시작하면 새 버전이 적용됩니다." if restart else ""))
+        QMessageBox.information(self, "업데이트 결과", msg + ("\n\n[확인]을 누르면 프로그램이 닫혔다가 새 버전으로 다시 켜집니다." if self.stage else ""))
+        if self.stage:
+            self.accept()
+            self.win.restart_into(*self.stage)
 
 
 class ModelDialog(QDialog):
@@ -652,6 +824,8 @@ class ModelDialog(QDialog):
 
 
 class Main(QMainWindow):
+    upd_found = Signal(object)
+
     def __init__(self):
         super().__init__()
         self.settings = QSettings(str(paths.CONFIG / "settings.ini"), QSettings.IniFormat)
@@ -676,6 +850,7 @@ class Main(QMainWindow):
         self.job_before: dict | None = None
         self.range = (-1.0, -1.0)
         self.out_dir = self.settings.value("job/out_dir", "") or ""    # 비어 있으면 원본 파일과 같은 폴더(기본)
+        self.upd_found.connect(self.notice)
         self._build()
         self.theme = "dark"
         self.paused = False
@@ -709,8 +884,78 @@ class Main(QMainWindow):
         QTimer.singleShot(0, self.tell_fit)
         QTimer.singleShot(600, self.first_run_check)
 
+    # ---------- 자동 업데이트 ----------
+    def mark_started(self):
+        """화면이 뜨자마자 업데이트 실행기에 '켜졌음'을 알린다."""
+        mark = os.environ.pop("ONMAL_UPDATE_MARK", "")
+        if mark:
+            Path(mark).write_text(VERSION, encoding="utf-8")
+
+    def after_start(self):
+        """main() 이 화면을 띄운 뒤 부른다: 업데이트 결과를 보여 주고, 새 버전을 확인한다."""
+        res = os.environ.pop("ONMAL_UPDATE_RESULT", "")
+        update.refresh_launcher()
+        if res == "ok":
+            self.log(f"[업데이트] Ver {VERSION} 로 업데이트했습니다.")
+            self.statusBar().showMessage(f"Ver {VERSION} 로 업데이트했습니다.", 15000)
+        elif res:
+            self.log("[업데이트] " + res)
+            QMessageBox.warning(self, "업데이트", res + "\n\n지금 버전은 그대로 쓸 수 있습니다.")
+            return
+        url = os.environ.get("ONMAL_UPDATE_URL") or self.settings.value("update/url", update.DEFAULT_UPDATE_URL)
+        try:
+            snooze = float(self.settings.value("update/snooze_until", 0))
+        except (TypeError, ValueError):
+            snooze = 0
+        if url == "off" or 0 < snooze - time.time() <= 7 * 86400:
+            return
+        skip = self.settings.value("update/skip", "")
+
+        def check():                             # 데몬 스레드: 응답이 느려도 프로그램을 닫을 때 기다리지 않는다
+            try:
+                app = update.check_app(update.auto_info(url))
+                if app and app["version"] != skip:
+                    self.upd_found.emit(app)
+            except Exception:  # noqa: BLE001    인터넷 오류 등은 조용히 넘어간다(머리글의 업데이트 단추로 확인하면 이유가 보임)
+                pass
+        threading.Thread(target=check, daemon=True).start()
+
+    def notice(self, app: dict):
+        """작업 중이거나 다른 창·메뉴·칸 편집·재생 중이면 끝난 뒤에 안내한다."""
+        q = QApplication
+        if (self.proc or self.queue or bg_busy() or q.activeModalWidget() or q.activePopupWidget() or self.isMinimized()
+                or self.table.state() != QAbstractItemView.NoState or q.mouseButtons() != Qt.NoButton
+                or self.player.mp.isPlaying()):
+            QTimer.singleShot(2000, lambda: self.notice(app))
+            return
+        UpdateNotice(self, app).exec()
+
+    def restart_into(self, stage: Path, version: str):
+        why = ""
+        self.flush_saves()
+        if self.proc or bg_busy(1000):
+            why = "하던 일이 있어 업데이트하지 않았습니다. 인식·번역이나 모델 받기가 끝난 뒤 다시 시도해 주세요."
+        elif self.dirty:
+            why = "고친 자막을 저장하지 못해 업데이트하지 않았습니다. 디스크 공간을 확인한 뒤 다시 시도해 주세요."
+        else:
+            QApplication.setQuitOnLastWindowClosed(False)
+            try:
+                if self.close():
+                    update.launch_apply(stage, version)
+                    QApplication.quit()
+                    return
+                why = "프로그램을 닫지 못해 업데이트하지 않았습니다. 다시 시도해 주세요."
+            except OSError as e:
+                why = f"업데이트 실행기를 켜지 못했습니다({e})."
+            QApplication.setQuitOnLastWindowClosed(True)
+            self.show()
+        self.log("[업데이트] " + why)
+        QMessageBox.warning(self, "업데이트", why + "\n\n지금 버전은 그대로 쓸 수 있습니다.")
+
     def first_run_check(self):
-        missing = [models.CATALOG[k]["name"] for k in models.DEFAULTS if k in models.CATALOG and not models.installed(k)]
+        from .diarize import supported               # 화자 분리 실행 파일이 없는 설치본에는 모델을 받으라고 하지 않는다
+        missing = [models.CATALOG[k]["name"] for k in models.DEFAULTS
+                   if k in models.CATALOG and not models.installed(k) and (k != "diar" or supported())]
         if missing and QMessageBox.question(
                 self, "처음 실행", "AI 모델이 아직 없습니다(처음 한 번만 받으면 이후에는 인터넷 없이 동작).\n\n"
                 + "\n".join("· " + m for m in missing) + f"\n\n저장 위치: {paths.MODELS_W}\n지금 모델 관리 창을 열까요?") == QMessageBox.Yes:
@@ -1551,11 +1796,13 @@ class Main(QMainWindow):
 
     def flush_saves(self):
         for p in list(self.dirty):
+            saved = True
             if p in self.files:
                 try:
                     edit.save_project(PROJ, p, self.files[p])
                 except OSError as e:
                     self.log(f"자동 저장 실패: {e}")
+                    saved = False                             # 목록에 남겨 다음 저장 때 다시 시도
                 d = self.files[p]
                 try:                                          # AI 번역을 고친 줄 → 사용자 수정 데이터(학습용)
                     add, upd, _gone = corrections.record(Path(p).name, d["segments"], d.get("lang") or "", d.get("tgt") or "")
@@ -1563,7 +1810,8 @@ class Main(QMainWindow):
                         self.lbl_corr_note(add, upd)
                 except OSError as e:
                     self.log(f"수정 데이터 저장 실패: {e}")
-            self.dirty.discard(p)
+            if saved:
+                self.dirty.discard(p)
 
     def on_edit(self, it: QTableWidgetItem):
         if self.filling or not self.cur:
@@ -2855,6 +3103,8 @@ def main():
     install_korean(app)
     w = Main()
     w.show()
+    QTimer.singleShot(0, w.mark_started)
+    QTimer.singleShot(1500, w.after_start)
     if len(sys.argv) > 1:
         w.add_files(sys.argv[1:])
     sys.exit(app.exec())

@@ -5,7 +5,7 @@
 - 모델 업데이트: Hugging Face 최신 커밋과 비교 → 바뀐 파일만 임시 폴더에 받기 → 원본 해시로 검사 → 새 폴더 완성·검사
   → 기존 폴더는 models/_backup/ 으로 옮겨 보관(지우지 않음) → 새 폴더를 제자리에. 어느 단계든 실패하면 기존 폴더를 되돌린다.
 - 프로그램 업데이트: 설정의 업데이트 정보 주소(onmal_update.json)를 읽어 새 버전이면 알림.
-  코드만 바뀐 업데이트(code_zip)는 프로그램 안에서 받아 검사 후 onmal/ 을 교체(기존은 _backup/ 에 보관, 실패 시 복구).
+  코드만 바뀐 업데이트(code_zip)는 받아 검사한 뒤 프로그램을 끄고 apply_update.py 가 onmal/ 을 교체한다(기존은 _backup/ 에 보관, 실패 시 복구).
   실행 환경까지 바뀐 업데이트는 새 Setup/Portable 을 받도록 안내만 한다.
 """
 from __future__ import annotations
@@ -13,7 +13,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
+import subprocess
 import time
 import urllib.request
 import zipfile
@@ -232,8 +234,12 @@ def _cleanup(*dirs: Path) -> None:
 
 # ---------------- 프로그램 업데이트 ----------------
 def fetch_update_info(url: str, timeout: float = 15) -> dict:
+    if not _safe_url(url):
+        raise RuntimeError("https:// 로 시작하는 주소만 쓸 수 있습니다.")
     req = urllib.request.Request(url, headers={"User-Agent": "StacyOnmalAI-updater"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
+        if not _safe_url(r.geturl()):
+            raise RuntimeError("안전하지 않은 주소로 넘겨져 받지 않았습니다.")
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -244,50 +250,101 @@ def check_app(info: dict) -> dict | None:
     return app
 
 
-def apply_code_update(app: dict, progress=None, log=print) -> Path:
-    """코드만 바뀐 업데이트: zip 받기 → SHA-256 검사 → 압축 풀어 버전 확인 → onmal/ 교체(기존은 _backup 에 보관)."""
+def news(app: dict) -> list[dict]:
+    """지금 버전보다 새로운 버전들의 변경 내역(최신 먼저). 여러 버전을 건너뛰어도 사이 내역을 모두 보여 준다."""
+    h = [x for x in app.get("history") or [] if vtuple(x["version"]) > vtuple(VERSION)]
+    return h or [{"version": app["version"], "date": app.get("date", ""), "changes": app.get("notes") or []}]
+
+
+def auto_info(url: str) -> dict:
+    """켤 때 확인: 1시간 안에 다시 켜면 저장해 둔 결과를 쓴다."""
+    f = paths.CACHE / "update_info.json"
+    try:
+        c = json.loads(f.read_text(encoding="utf-8"))
+        if c["url"] == url and 0 <= time.time() - c["time"] < 3600:
+            return c["info"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    info = fetch_update_info(url)
+    f.write_text(json.dumps({"url": url, "time": time.time(), "info": info}, ensure_ascii=False), encoding="utf-8")
+    return info
+
+
+def _safe_url(u: str) -> bool:
+    return u.startswith(("https://", "http://127.0.0.1:"))          # 127.0.0.1 은 시험 서버
+
+
+class Cancelled(Exception):
+    pass
+
+
+def prepare_code_update(app: dict, progress=None, log=print, cancelled=lambda: False) -> Path:
+    """코드만 바뀐 업데이트 준비: zip 받기 → SHA-256 검사 → 풀어서 버전 확인. 지금 프로그램은 건드리지 않는다.
+    돌려준 폴더를 launch_apply 에 넘기면 프로그램이 끝난 뒤 바뀐다."""
     cz = app.get("code_zip")
     if not cz:
         raise RuntimeError("이 업데이트는 프로그램 안에서 설치할 수 없습니다. 새 설치 파일을 받아 주세요.")
-    if not os.access(paths.ROOT, os.W_OK):
-        raise RuntimeError("프로그램 폴더에 쓸 권한이 없습니다. 새 설치 파일로 업데이트해 주세요.")
-    stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
-    (paths.CACHE / "update").mkdir(parents=True, exist_ok=True)
-    import tempfile
-    work = Path(tempfile.mkdtemp(prefix=stamp + "_", dir=paths.CACHE / "update"))   # 실패 직후 다시 시도해도 이름이 겹치지 않게
-    zf = work / "code.zip"
-    log(f"받는 중: Ver {app['version']} 코드 ({cz.get('size', 0) / 2**20:.1f}MB)")
-    req = urllib.request.Request(cz["url"], headers={"User-Agent": "StacyOnmalAI-updater"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(zf, "wb") as out:
-        shutil.copyfileobj(r, out)
-    if sha256(zf) != cz["sha256"]:
-        raise RuntimeError("받은 업데이트 파일이 손상되었습니다(해시 불일치). 다시 시도하세요.")
-    ex = work / "x"
-    with zipfile.ZipFile(zf) as z:
-        if any(n.startswith(("/", "..")) or ".." in Path(n).parts for n in z.namelist()):
-            raise RuntimeError("업데이트 파일 구조가 올바르지 않습니다.")
-        z.extractall(ex)
-    vfile = ex / "onmal" / "version.py"
-    got = {}
-    exec(compile(vfile.read_text(encoding="utf-8"), str(vfile), "exec"), got)   # 우리 배포 파일(해시 검사 통과)만 실행
-    if got.get("VERSION") != app["version"]:
-        raise RuntimeError(f"업데이트 파일 버전({got.get('VERSION')})이 안내된 버전({app['version']})과 다릅니다.")
-    backup = paths.ROOT / "_backup" / f"onmal_v{VERSION}_{stamp}"
-    backup.parent.mkdir(exist_ok=True)
-    os.replace(paths.ROOT / "onmal", backup)
+    if not _safe_url(cz["url"]):
+        raise RuntimeError("안전하지 않은 주소라 받지 않았습니다.")
+    base = paths.ROOT / "_update"
     try:
-        shutil.copytree(ex / "onmal", paths.ROOT / "onmal")
+        base.mkdir(exist_ok=True)
+        (base / ".write_test").write_text("x")
+        (base / ".write_test").unlink()
+    except OSError:
+        raise RuntimeError("프로그램 폴더에 쓸 권한이 없어 업데이트할 수 없습니다. 프로그램을 권한이 필요 없는 폴더(예: D 드라이브의 새 폴더)에 설치하거나 옮긴 뒤 다시 시도해 주세요.") from None
+    for d in base.glob("x_*"):                 # 받다가 꺼져 남은 폴더(다른 창이 지금 받는 것은 건드리지 않게 하루 지난 것만)
+        if time.time() - d.stat().st_mtime > 86400:
+            shutil.rmtree(d, ignore_errors=True)
+    import tempfile
+    work = Path(tempfile.mkdtemp(prefix="x_", dir=base))
+    try:
+        zf = work / "code.zip"
+        log(f"받는 중: Ver {app['version']} ({cz.get('size', 0) / 2**20:.1f}MB)")
+        req = urllib.request.Request(cz["url"], headers={"User-Agent": "StacyOnmalAI-updater"})
+        got = 0
+        with urllib.request.urlopen(req, timeout=20) as r, open(zf, "wb") as out:
+            if not _safe_url(r.geturl()):
+                raise RuntimeError("안전하지 않은 주소라 받지 않았습니다.")
+            while b := r.read(1 << 16):
+                if cancelled():
+                    raise Cancelled("취소했습니다.")
+                out.write(b)
+                got += len(b)
+                if progress:
+                    progress(got, max(got, cz.get("size", 0)))
+        if sha256(zf) != cz["sha256"]:
+            raise RuntimeError("받은 업데이트 파일이 원본과 달라 적용하지 않았습니다. 지금 버전은 그대로 쓸 수 있습니다. 다시 시도해 주세요.")
+        with zipfile.ZipFile(zf) as z:
+            if any(n.startswith("/") or ":" in n or ".." in Path(n).parts for n in z.namelist()):
+                raise RuntimeError("업데이트 파일 구조가 올바르지 않습니다.")
+            z.extractall(work)
+        new = work / "onmal"
+        m = re.search(r'^VERSION = "([\d.]+)"', (new / "version.py").read_text(encoding="utf-8"), re.M)
+        if not m or m[1] != app["version"] or not (new / "__main__.py").exists():
+            raise RuntimeError(f"업데이트 파일 버전({m and m[1]})이 안내된 버전({app['version']})과 다릅니다.")
+        zf.unlink()
+        return new
     except BaseException:
-        shutil.rmtree(paths.ROOT / "onmal", ignore_errors=True)
-        os.replace(backup, paths.ROOT / "onmal")
+        shutil.rmtree(work, ignore_errors=True)
         raise
-    if progress:
-        progress(1, 1)
-    log(f"Ver {app['version']} 로 교체했습니다. 이전 코드 보관: {backup}. 프로그램을 다시 시작하면 적용됩니다.")
-    return backup
 
 
-def rollback_code(backup: Path) -> None:
-    failed = paths.ROOT / "_backup" / f"onmal_실패본_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
-    os.replace(paths.ROOT / "onmal", failed)
-    os.replace(backup, paths.ROOT / "onmal")
+def launch_apply(stage: Path, version: str) -> None:
+    """업데이트 실행기를 켠다. 부른 쪽은 바로 프로그램을 끝내야 한다."""
+    exe = paths.ROOT / "_update" / "apply_update.py"
+    shutil.copy2(Path(__file__).with_name("apply_update.py"), exe)
+    subprocess.Popen([str(paths.ROOT / "runtime" / "pythonw.exe"), str(exe), str(paths.ROOT), str(stage), VERSION, version, str(os.getpid())],
+                     cwd=paths.ROOT)
+
+
+def refresh_launcher() -> None:
+    """업데이트에 함께 온 실행기(StacyOnmalAI.exe)가 다르면 바꾼다. 못 바꿔도 다음에 다시 한다."""
+    src, dst = Path(__file__).with_name("StacyOnmalAI.exe"), paths.ROOT / "StacyOnmalAI.exe"
+    try:
+        if src.exists() and dst.exists() and src.read_bytes() != dst.read_bytes():
+            tmp = dst.with_suffix(".new")
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
+    except OSError:
+        pass

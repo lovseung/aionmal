@@ -37,7 +37,7 @@ Name: "desktopicon"; Description: "바탕 화면에 바로가기 만들기"; Gro
 
 [Files]
 ; 프로그램 파일. 실행 시험 중 Portable 폴더에 생긴 캐시·로그·설정은 넣지 않는다
-Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "\models\*,\cache\*,\logs\*,\config\*,\output\*,__pycache__"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "\models\*,\cache\*,\logs\*,\config\*,\output\*,\_update\*,\_backup\*,__pycache__"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; AI 모델 4개(약 12.6GB, 사용자 결정 2026-12-14: 설치 직후 인터넷 없이 동작). 이미 압축된 형식이라 다시 압축하지 않는다(빌드 시간 절약).
 ; 프로그램 안 업데이트가 만드는 보관·임시 폴더는 넣지 않는다
 Source: "{#SrcDir}\models\*"; DestDir: "{app}\models"; Excludes: "\_backup\*,\_staging\*"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
@@ -56,6 +56,8 @@ Filename: "{app}\{#AppId}.exe"; Description: "{#AppName} 실행"; Flags: nowait 
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\onmal"
 Type: filesandordirs; Name: "{app}\logs"
+Type: filesandordirs; Name: "{app}\_update"
+Type: filesandordirs; Name: "{app}\_backup"
 ; AI 모델(프로그램 안 업데이트로 생긴 새 버전·보관본 포함)과 캐시도 지운다. 자막 결과(output)와 설정(config)은 남긴다.
 Type: filesandordirs; Name: "{app}\models"
 Type: filesandordirs; Name: "{app}\cache"

@@ -88,9 +88,15 @@ def run(wav: str, segs: list[dict], engine: str = "pyannote", device: str = "aut
     return len({k for *_, k in turns}), assign(segs, turns)
 
 
+def supported() -> bool:
+    """실행 파일(pyannote)이 있는지. Ver 1.2 전체 파일을 받아 업데이트한 설치본에는 없다."""
+    from importlib.util import find_spec
+    return find_spec("pyannote") is not None
+
+
 def available(engine: str = "pyannote") -> bool:
     if engine == "pyannote":
-        return models.installed("diar")
+        return models.installed("diar") and supported()
     return all(p.exists() for p in (DIAR / "sherpa" / "segmentation.onnx", DIAR / "sherpa" / "embedding.onnx"))
 
 

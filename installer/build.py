@@ -1,4 +1,4 @@
-"""배포 빌드: python installer/build.py [portable|setup|release|all]
+"""배포 빌드: python installer/build.py [portable|setup|release|code|all]  (code = 프로그램 코드만 바뀐 업데이트 릴리스)
 1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/StacyOnmalAI_v<버전>_Portable(기본 AI 모델 포함, 모두 실제 복사)
 3) dist/Setup 설치 프로그램(2GB 이하 조각)  4) release: GitHub 릴리스용 파일(dist/Release/v<버전>)
    - Portable: 따로 풀리는 zip 여러 개(각 1.9GB 이하) + 2GB 넘는 모델 파일은 1.9GB 조각 + 복원 스크립트
@@ -125,7 +125,7 @@ def build_setup() -> None:
     print("Setup 완료:", ROOT / "dist" / "Setup")
 
 
-RUNTIME_DATA = {"cache", "logs", "config", "output"}      # 실행 중 생기는 폴더: 배포에 넣지 않음
+RUNTIME_DATA = {"cache", "logs", "config", "output", "_update", "_backup"}      # 실행 중 생기는 폴더: 배포에 넣지 않음
 PART_LIMIT = 1_900_000_000      # zip 한 개·조각 한 개의 원본 크기 상한(GitHub 파일당 2GB 제한 안전)
 
 
@@ -173,6 +173,49 @@ def build_release() -> None:
     total = sum(f.stat().st_size for f in files)
     print(f"릴리스 파일 {len(files)}개(Setup {len(setup)}개는 dist/Setup 에서 올림), 합계 {total / 2**30:.2f}GB, 가장 큰 파일 "
           f"{max(f.stat().st_size for f in files) / 2**30:.2f}GB → {out}")
+
+
+def history() -> list[dict]:
+    """CHANGELOG.md 의 버전별 '- '(주요)·'  - '(자세한 내역) 줄. 업데이트 안내 창이 지금 버전보다 새 것만 골라 보여 준다."""
+    import re
+    out = []
+    for part in ("\n" + (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")).split("\n## Ver ")[1:]:
+        ver, date = re.match(r"([\d.]+) \(([\d-]+)\)", part).groups()
+        lines = [ln.replace("**", "").replace("`", "") for ln in part.splitlines() if ln.startswith(("- ", "  - "))]
+        out.append({"version": ver, "date": date, "changes": [(ln if ln.startswith(" ") else ln[2:])[:300] for ln in lines]})
+    return out
+
+
+def build_code() -> None:
+    """프로그램 코드만 바뀐 릴리스: code zip + onmal_update.json + SHA256SUMS.txt. 모델·실행 환경은 그대로라 받지 않는다.
+    환경변수 ONMAL_TEST_VERSION·ONMAL_TEST_URL: 버전 번호·주소만 다른 업데이트 시험용(cache/ 에 만듦, 배포하지 않음)."""
+    import json
+    import zipfile
+    ver = os.environ.get("ONMAL_TEST_VERSION") or VERSION
+    test = ver != VERSION
+    out = ROOT / "cache" / "update_test" / f"v{ver}" if test else ROOT / "dist" / "Release" / f"v{ver}"
+    if out.exists():
+        sys.exit(f"이미 있음(덮어쓰지 않음): {out}")
+    out.mkdir(parents=True)
+    z = out / f"{APP_ID}_v{ver}_code.zip"
+    with tempfile.TemporaryDirectory() as td, zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in sorted((ROOT / "onmal").rglob("*")):
+            if f.is_file() and "__pycache__" not in f.parts:
+                data = f.read_bytes()
+                if test and f.name == "version.py":
+                    data = data.replace(f'"{VERSION}"'.encode(), f'"{ver}"'.encode())
+                zf.writestr(f.relative_to(ROOT).as_posix(), data)
+        zf.write(build_exe(Path(td)), f"onmal/{APP_ID}.exe")
+    url = os.environ.get("ONMAL_TEST_URL") or f"https://github.com/lovseung/aionmal/releases/download/v{ver}/"
+    from onmal.version import RELEASE_DATE
+    app = {"version": ver, "date": RELEASE_DATE, "notes": notes(), "history": history(),
+           "page": f"https://github.com/lovseung/aionmal/releases/tag/v{ver}",
+           "code_zip": {"url": url + z.name, "size": z.stat().st_size, "sha256": sha256(z)}}
+    if test:
+        app["history"].insert(0, {"version": ver, "date": RELEASE_DATE, "changes": ["시험용 변경 사항", "  - 시험용 자세한 내역"]})
+    (out / "onmal_update.json").write_text(json.dumps({"app": app}, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "SHA256SUMS.txt").write_text("".join(f"{sha256(f)} *{f.name}\n" for f in sorted(out.glob("*[pn]"))), encoding="utf-8")
+    print("코드 릴리스 완료:", out)
 
 
 def notes() -> list[str]:
@@ -239,5 +282,7 @@ if __name__ == "__main__":
         build_setup()
     if what == "release":
         build_release()
+    if what == "code":
+        build_code()
     if what == "pack":
         pack_parts(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4] if len(sys.argv) > 4 else "")
