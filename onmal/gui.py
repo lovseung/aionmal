@@ -1,4 +1,4 @@
-"""Stacy Onmal AI 메인 화면(PySide6). 모델은 onmal.worker 자식 프로세스에서 돌린다(QProcess).
+"""HoDol Onmal AI 메인 화면(PySide6). 모델은 onmal.worker 자식 프로세스에서 돌린다(QProcess).
 흐름: 파일 추가 → 인식 → 원문 확인·수정 → 번역 → 번역 확인·수정 → 저장. 글자는 사용자가 고친 것 외에는 바꾸지 않는다."""
 from __future__ import annotations
 
@@ -973,7 +973,7 @@ class Main(QMainWindow):
         header.setObjectName("header")
         hl = QHBoxLayout(header)
         hl.setContentsMargins(18, 10, 18, 10)
-        t1 = QLabel("Stacy")
+        t1 = QLabel("HoDol")
         t1.setObjectName("title")
         t2 = QLabel("Onmal AI")
         t2.setObjectName("titleAccent")

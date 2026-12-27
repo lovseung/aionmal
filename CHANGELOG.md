@@ -1,4 +1,12 @@
-# 변경 내역 — Stacy Onmal AI
+# 변경 내역 — HoDol Onmal AI
+
+## Ver 1.30 (2026-12-27)
+### 이름 변경
+- **프로그램 이름과 제작자가 HoDol로 바뀜**: Stacy Onmal AI → HoDol Onmal AI
+  - 설정, AI 모델, 자막 작업은 그대로 이어짐
+  - 이미 만든 바로 가기도 그대로 쓸 수 있도록 실행 파일 이름(StacyOnmalAI.exe)은 바꾸지 않음
+### 고친 오류
+- **AI 모델 업데이트가 실패하던 오류 수정**: ‘NoneType object has no attribute write’라며 받기가 멈추던 문제(Ver 1.29까지). 기존 모델은 그대로 남아 있으므로 다시 업데이트하면 됨
 
 ## Ver 1.29 (2026-12-27)
 ### 자동 업데이트

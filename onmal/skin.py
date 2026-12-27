@@ -118,7 +118,7 @@ class SkinDialog(QDialog):
         b.clicked.connect(self.add)
         row.addWidget(b)
         b = QPushButton("기본 스킨으로")
-        b.setToolTip("<b>기본 스킨으로</b><br>사진 배경을 끄고 기본 배경(Stacy 기본 다크 테마)으로 되돌립니다.")
+        b.setToolTip("<b>기본 스킨으로</b><br>사진 배경을 끄고 기본 배경(기본 다크 테마)으로 되돌립니다.")
         b.clicked.connect(lambda: self.apply(""))
         row.addWidget(b)
         row.addStretch()
@@ -194,7 +194,7 @@ class SkinDialog(QDialog):
         else:
             self.preview.clear()
             self.lbl_name.setText("기본 스킨")
-            self.lbl_desc.setText("Stacy 기본 다크 테마")
+            self.lbl_desc.setText("기본 다크 테마")
         self.lst.clear()
         if not c["recent"]:
             it = QListWidgetItem("아직 사용한 이미지가 없습니다")

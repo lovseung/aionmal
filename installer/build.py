@@ -1,5 +1,5 @@
 """배포 빌드: python installer/build.py [portable|setup|release|code|all]  (code = 프로그램 코드만 바뀐 업데이트 릴리스)
-1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/StacyOnmalAI_v<버전>_Portable(기본 AI 모델 포함, 모두 실제 복사)
+1) StacyOnmalAI.exe 컴파일(버전 정보 포함)  2) dist/Portable/HoDol_Onmal_AI_v<버전>_Portable(기본 AI 모델 포함, 모두 실제 복사)
 3) dist/Setup 설치 프로그램(2GB 이하 조각)  4) release: GitHub 릴리스용 파일(dist/Release/v<버전>)
    - Portable: 따로 풀리는 zip 여러 개(각 1.9GB 이하) + 2GB 넘는 모델 파일은 1.9GB 조각 + 복원 스크립트
    - 모든 파일의 SHA256SUMS.txt, 업데이트 정보 onmal_update.json
@@ -15,13 +15,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from onmal.version import APP_ID, APP_NAME, VERSION  # noqa: E402
+from onmal.version import APP_ID, APP_NAME, AUTHOR, DIST_ID, VERSION  # noqa: E402
 
 CSC = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 ISCC = r"C:\Program Files\Inno Setup 7\ISCC.exe"
 # ONMAL_BUNDLE=all: 배포 가능한 모델을 모두 넣은 Portable(작업 폴더 보관용, 약 93GB). GitHub 에는 기본 묶음만 올린다.
 FULL = os.environ.get("ONMAL_BUNDLE") == "all"
-PORTABLE = ROOT / "dist" / "Portable" / f"{APP_ID}_v{VERSION}_Portable{'_Full' if FULL else ''}"
+PORTABLE = ROOT / "dist" / "Portable" / f"{DIST_ID}_v{VERSION}_Portable{'_Full' if FULL else ''}"
 # 배포에 넣는 항목(개발용 파일 제외). runtime/bin 은 통째로 복사, AI 모델은 models.bundle_keys() 만 copy_models 가 넣는다
 # (사용자 결정 2026-12-14: 모든 배포 패키지에 모델 포함, 설치 직후 인터넷 없이 동작).
 INCLUDE_DIRS = ["onmal", "runtime", "bin"]
@@ -42,7 +42,7 @@ def build_exe(dest: Path) -> Path:
         shutil.copy(ROOT / "onmal" / "assets" / "app.ico", Path(td) / "app.ico")
         (Path(td) / "info.cs").write_text(
             "using System.Reflection;\n"
-            f'[assembly: AssemblyTitle("{APP_NAME}")]\n[assembly: AssemblyProduct("{APP_NAME}")]\n'
+            f'[assembly: AssemblyTitle("{APP_NAME}")]\n[assembly: AssemblyProduct("{APP_NAME}")]\n[assembly: AssemblyCompany("{AUTHOR}")]\n'
             f'[assembly: AssemblyVersion("{v4}")]\n[assembly: AssemblyFileVersion("{v4}")]\n', encoding="utf-8")
         out = Path(td) / f"{APP_ID}.exe"
         subprocess.run([CSC, "-nologo", "-target:winexe", "-codepage:65001", "-reference:System.Windows.Forms.dll",
@@ -147,7 +147,7 @@ def build_release() -> None:
         sys.exit("먼저 portable 을 빌드하세요.")
     out = ROOT / "dist" / "Release" / f"v{VERSION}"
     info = pack_parts(PORTABLE, out)
-    setup = sorted((ROOT / "dist" / "Setup").glob(f"{APP_ID}_Setup_v{VERSION}*"))
+    setup = sorted((ROOT / "dist" / "Setup").glob(f"{DIST_ID}_Setup_v{VERSION}*"))
     if not setup:
         sys.exit("먼저 setup 을 빌드하세요.")
     # Setup 파일은 Release 폴더로 복사하지 않고 dist/Setup 에서 바로 올린다(같은 20GB 를 두 번 쓰지 않기 위해, 하드링크도 안 씀)
@@ -197,7 +197,7 @@ def build_code() -> None:
     if out.exists():
         sys.exit(f"이미 있음(덮어쓰지 않음): {out}")
     out.mkdir(parents=True)
-    z = out / f"{APP_ID}_v{ver}_code.zip"
+    z = out / f"{DIST_ID}_v{ver}_code.zip"
     with tempfile.TemporaryDirectory() as td, zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted((ROOT / "onmal").rglob("*")):
             if f.is_file() and "__pycache__" not in f.parts:

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QDialog, QPushButton, QTextBrowser, QVBoxLayout
 from . import model_info, models
 
 HELP_HTML = """
-<h2>Stacy Onmal AI 사용법</h2>
+<h2>HoDol Onmal AI 사용법</h2>
 <h3>1. 빠른 시작</h3>
 <ol>
 <li><b>① 파일</b>에 영상·음성 파일을 끌어다 놓습니다(폴더째 놓아도 됨).</li>

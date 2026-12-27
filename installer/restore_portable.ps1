@@ -1,4 +1,4 @@
-# Stacy Onmal AI — 받은 배포 파일 검사 및 Portable 복원 (Windows PowerShell 5.1 이상)
+# HoDol Onmal AI — 받은 배포 파일 검사 및 Portable 복원 (Windows PowerShell 5.1 이상)
 # 사용: 이 스크립트를 받은 파일들과 같은 폴더에 두고 실행. -CheckOnly 를 주면 검사만 합니다.
 #   1) SHA256SUMS.txt 기준으로 받은 파일이 모두 있고 손상되지 않았는지 검사
 #   2) (Portable) zip 조각을 모두 같은 폴더에 풀기 → 2GB 넘는 모델 파일 조각을 이어 붙이기 → 원래 해시와 비교
@@ -11,7 +11,7 @@ Set-Location $here
 function Say($t, $c = "Gray") { Write-Host $t -ForegroundColor $c }
 function Fail($t) { Say "`n실패: $t" Red; if (-not $env:ONMAL_NOPAUSE) { Read-Host "`n창을 닫으려면 Enter 키를 누르세요" }; exit 1 }
 
-Say "Stacy Onmal AI — 받은 파일 검사$(if (-not $CheckOnly) { ' 및 Portable 복원' })`n" Cyan
+Say "HoDol Onmal AI — 받은 파일 검사$(if (-not $CheckOnly) { ' 및 Portable 복원' })`n" Cyan
 if (-not (Test-Path "SHA256SUMS.txt")) { Fail "SHA256SUMS.txt 가 없습니다. 릴리스의 모든 파일을 같은 폴더에 받아 주세요." }
 $sums = @{}
 foreach ($line in Get-Content "SHA256SUMS.txt" -Encoding UTF8) {

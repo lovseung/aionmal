@@ -1,4 +1,6 @@
-# Stacy Onmal AI (aionmal)
+# HoDol Onmal AI (aionmal)
+
+Ver 1.29까지의 이름은 Stacy Onmal AI였습니다. 실행 파일 이름(`StacyOnmalAI.exe`)은 바로 가기가 이어지도록 그대로입니다.
 
 AI 음성인식 자동번역 프로그램입니다. 영상·음성 파일을 내 PC의 GPU로 인식하고 원하는 언어로 번역해, 원문·번역 자막(SRT/VTT/TXT)을 만듭니다. Windows 10/11용입니다.
 

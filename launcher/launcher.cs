@@ -41,7 +41,7 @@ static class Launcher
         if (!File.Exists(py))
         {
             MessageBox.Show("runtime 폴더를 찾을 수 없습니다.\n\n프로그램 폴더 전체를 함께 복사했는지 확인하세요.\n\n" + py,
-                "Stacy Onmal AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                "HoDol Onmal AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         Recover(dir);
@@ -57,7 +57,7 @@ static class Launcher
         try { Process.Start(psi); }
         catch (Exception e)
         {
-            MessageBox.Show("실행하지 못했습니다.\n\n" + e.Message, "Stacy Onmal AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("실행하지 못했습니다.\n\n" + e.Message, "HoDol Onmal AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 2;
         }
         return 0;

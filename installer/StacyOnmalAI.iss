@@ -1,20 +1,20 @@
-﻿; Stacy Onmal AI 설치 프로그램 (Inno Setup). build.py가 /DAppVer, /DSrcDir 를 넘긴다. 내용물은 Portable과 동일.
+﻿; HoDol Onmal AI 설치 프로그램 (Inno Setup). build.py가 /DAppVer, /DSrcDir 를 넘긴다. 내용물은 Portable과 동일.
 #ifndef AppVer
   #define AppVer "1.0"
 #endif
-#define AppName "Stacy Onmal AI"
+#define AppName "HoDol Onmal AI"
 #define AppId "StacyOnmalAI"
 [Setup]
 AppId={{244C8071-7E5B-463C-B350-AD8022F47A7B}
 AppName={#AppName}
 AppVersion={#AppVer}
-AppPublisher=Stacy
+AppPublisher=HoDol
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 AllowNoIcons=yes
 ; 설치 경로 지정 페이지, 시작 메뉴 그룹 페이지 제공 (기본값 유지)
 OutputDir=..\dist\Setup
-OutputBaseFilename={#AppId}_Setup_v{#AppVer}
+OutputBaseFilename=HoDol_Onmal_AI_Setup_v{#AppVer}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
@@ -41,6 +41,12 @@ Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "\models\*,\cache\*,\logs\*,\
 ; AI 모델 4개(약 12.6GB, 사용자 결정 2026-12-14: 설치 직후 인터넷 없이 동작). 이미 압축된 형식이라 다시 압축하지 않는다(빌드 시간 절약).
 ; 프로그램 안 업데이트가 만드는 보관·임시 폴더는 넣지 않는다
 Source: "{#SrcDir}\models\*"; DestDir: "{app}\models"; Excludes: "\_backup\*,\_staging\*"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
+
+[InstallDelete]
+; 옛 이름(1.29 까지)의 바로 가기
+Type: files; Name: "{group}\Stacy Onmal AI.lnk"
+Type: files; Name: "{group}\Stacy Onmal AI 제거.lnk"
+Type: files; Name: "{autodesktop}\Stacy Onmal AI.lnk"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppId}.exe"; WorkingDir: "{app}"; IconFilename: "{app}\onmal\assets\app.ico"

@@ -8,7 +8,7 @@ from . import models, update
 
 
 def main() -> int:
-    print("Stacy Onmal AI — 설치된 AI 모델 무결성 검사(원본 해시와 비교, 1~3분)\n", flush=True)
+    print("HoDol Onmal AI — 설치된 AI 모델 무결성 검사(원본 해시와 비교, 1~3분)\n", flush=True)
     bad_total, t0 = 0, time.time()
     for key, m in models.CATALOG.items():
         if not models.installed(key):
