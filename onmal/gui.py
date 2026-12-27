@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,14 @@ from .version import APP_NAME, AUTHOR, RELEASE_DATE, VERSION
 MEDIA_EXT = {".mp4", ".mkv", ".mov", ".avi", ".wmv", ".webm", ".ts", ".m2ts", ".flv", ".mp3", ".wav", ".m4a", ".aac",
              ".flac", ".ogg", ".opus", ".wma", ".mka"}
 SUB_EXT = {".srt", ".vtt"}                                # 영상 없이 자막만 불러와 번역할 수 있는 형식(저장은 SRT·VTT·TXT)
+
+
+_DIR = re.compile(r'(?<![A-Za-z])(?:[A-Za-z]:|\\\\[^\\/:*?"<>|\r\n]+)\\(?:[^\\/:*?"<>|\r\n]+\\)+')
+
+
+def no_path(s: str) -> str:
+    """화면에 보이는 기록에서 폴더 경로를 빼고 파일(폴더) 이름만 남긴다(경로에 사용자 이름이 들어 있을 수 있음)."""
+    return _DIR.sub("", s)
 
 
 def is_sub(path: str | None) -> bool:
@@ -519,12 +528,7 @@ class UpdateDialog(QDialog):
         tip.setObjectName("hint")
         tip.setWordWrap(True)
         v.addWidget(tip)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("프로그램 업데이트 정보 주소"))
-        self.url = QLineEdit(win.settings.value("update/url", update.DEFAULT_UPDATE_URL))
-        self.url.setToolTip("새 버전 정보(onmal_update.json)를 읽을 주소입니다. 모델 업데이트는 Hugging Face 에서 직접 확인합니다.")
-        row.addWidget(self.url, 1)
-        v.addLayout(row)
+        self.url = os.environ.get("ONMAL_UPDATE_URL") or win.settings.value("update/url", update.DEFAULT_UPDATE_URL)   # 화면에는 보이지 않음
         self.t = QTableWidget(0, 7)
         self.t.setHorizontalHeaderLabels(["선택", "구분", "대상", "현재 버전", "새 버전", "용량", "변경 사항"])
         self.t.verticalHeader().setVisible(False)
@@ -572,9 +576,9 @@ class UpdateDialog(QDialog):
         self.task: Task | None = None
 
     def log(self, msg: str):
-        self.logbox.appendPlainText(time.strftime("%H:%M:%S ") + msg)
+        self.logbox.appendPlainText(time.strftime("%H:%M:%S ") + no_path(msg))
         self.win.log("[업데이트] " + msg)
-        self.now, self.since = msg.split("\n")[0], time.time()
+        self.now, self.since = no_path(msg).split("\n")[0], time.time()
         self.tick()
 
     def tick(self):
@@ -621,8 +625,7 @@ class UpdateDialog(QDialog):
 
     # ----- 확인 -----
     def check(self):
-        url = self.url.text().strip()
-        self.win.settings.setValue("update/url", url)
+        url = self.url
 
         def work(log, prog):
             found, keys = [], [k for k in models.CATALOG if models.installed(k)]
@@ -635,7 +638,7 @@ class UpdateDialog(QDialog):
                 code = getattr(e, "code", None)
                 why = {404: "서버 응답 404: 파일을 찾을 수 없음", 403: "서버 응답 403: 접근 거부", 401: "서버 응답 401: 로그인 필요"}.get(
                     code, f"서버 응답 {code}" if code else "연결 실패")
-                log(f"프로그램 업데이트 정보를 받지 못했습니다({why}). 저장소가 비공개이거나, 인터넷 연결이 없거나, 주소가 틀렸을 수 있습니다.")
+                log(f"프로그램 업데이트 정보를 받지 못했습니다({why}). 인터넷 연결을 확인하고 잠시 뒤 다시 눌러 주세요.")
             for i, k in enumerate(keys):
                 try:
                     u = update.check_model(k)
@@ -949,7 +952,7 @@ class Main(QMainWindow):
         self.update_gpu()
         self.refresh_choices()
         self.update_buttons()
-        self.log(f"{APP_NAME} {VERSION} 시작. 데이터 폴더: {paths.DATA}")
+        self.log(f"{APP_NAME} {VERSION} 시작")
         self.log(hw.summary())                                   # 다른 PC 로 옮겨도 그 PC 에 맞게 처리한다는 것을 처음에 알림
         self._fit_told = set()
         QTimer.singleShot(0, self.tell_fit)
@@ -1029,7 +1032,7 @@ class Main(QMainWindow):
                    if k in models.CATALOG and not models.installed(k) and (k != "diar" or supported())]
         if missing and QMessageBox.question(
                 self, "처음 실행", "AI 모델이 아직 없습니다(처음 한 번만 받으면 이후에는 인터넷 없이 동작).\n\n"
-                + "\n".join("· " + m for m in missing) + f"\n\n저장 위치: {paths.MODELS_W}\n지금 모델 관리 창을 열까요?") == QMessageBox.Yes:
+                + "\n".join("· " + m for m in missing) + "\n\n지금 모델 관리 창을 열까요?") == QMessageBox.Yes:
             self.open_models()
 
     # ---------- 화면 ----------
@@ -1070,7 +1073,7 @@ class Main(QMainWindow):
             hl.addWidget(c)
         for text, tip, fn in (("사용법", "<b>사용법</b> (F1)<br>처음 쓰는 순서, 진행 중 조작, 모델 고르는 법, 단축키를 보여 줍니다.", self.open_help),
                               ("모델", "<b>모델 관리</b> (Ctrl+M)<br>모델 내려받기·사용 설정·무결성 검사.<br>예) 고급 번역용 Hy-MT3-30B 받기", self.open_models),
-                              ("업데이트", "<b>업데이트</b><br>프로그램·AI 모델의 새 버전을 확인하고 고른 것만 설치합니다.", self.open_update),
+                              ("업데이트 확인", "<b>업데이트 확인</b><br>프로그램·AI 모델의 새 버전이 있는지 바로 확인하고, 고른 것만 설치합니다.", self.open_update),
                               ("스킨", "<b>스킨</b><br>배경 사진, 맞춤 방식, 패널 투명도·어둡게·흐림을 정합니다.", self.open_skin),
                               ("배치", "<b>화면 배치 초기화</b><br>끌어서 바꾼 영역 크기(왼쪽·가운데·오른쪽 칸, 표·편집 영역, 재생·파형, "
                                        "진행 기록)와 표 칸 너비를 처음 배치로 되돌립니다.", self.reset_layout),
@@ -1625,7 +1628,9 @@ class Main(QMainWindow):
         ModelDialog(self).exec()
 
     def open_update(self):
-        UpdateDialog(self).exec()
+        d = UpdateDialog(self)
+        QTimer.singleShot(0, d.check)            # 단추 이름대로 창이 열리면 바로 확인한다
+        d.exec()
 
     def about(self):
         lic = "\n".join(f"· {m['name']} — {m['license']}" for m in models.CATALOG.values())
@@ -3131,7 +3136,7 @@ class Main(QMainWindow):
 
     def log(self, msg: str):
         line = time.strftime("%H:%M:%S ") + msg
-        self.logbox.appendPlainText(line)
+        self.logbox.appendPlainText(no_path(line))
         with open(paths.LOGS / "onmal.log", "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d ") + line + "\n")
 

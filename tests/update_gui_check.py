@@ -74,7 +74,7 @@ def run_once(label, docs=False, stop=False):
     paths.MODELS_W = test
     gui.models.CATALOG = {KEY: models.CATALOG[KEY]}          # 이 시험은 Whisper 하나만 대상으로
     dlg = gui.UpdateDialog(w)
-    dlg.url.setText((ROOT / "cache" / "없는_업데이트정보.json").as_uri())
+    dlg.url = (ROOT / "cache" / "없는_업데이트정보.json").as_uri()
     dlg.show()
     dlg.check()
     wait(dlg.task)
