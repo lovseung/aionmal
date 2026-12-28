@@ -101,7 +101,8 @@ Claude Code 화면에 표시되는 모든 문구는 반드시 한국어로 쓴�
 
 ## 3-4. 자동 업데이트 (Ver 1.29부터, 공통_작업지침.md 11절)
 - 확인·받기·검증은 `onmal/update.py`, 안내 창은 `onmal/gui.py`의 `UpdateNotice`, 교체·시작 확인·되돌리기는 `onmal/apply_update.py`(본체가 끝난 뒤 따로 돎), 도중에 꺼졌을 때의 복구는 `launcher/launcher.cs`가 맡습니다.
-- 업데이트는 `onmal` 폴더(코드)만 바꿉니다. 모델과 `runtime`은 그대로입니다. **`requirements*.txt`가 바뀌는 버전은 `code`로 내면 안 되고** 전체 파일을 내야 합니다.
+- 업데이트는 `onmal` 폴더(코드)만 바꿉니다. 모델과 `runtime`은 그대로입니다. **`requirements*.txt`가 바뀌는 버전은 `code`로 내면 안 되고** 전체 파일을 내야 합니다. `build.py code`가 마지막 전체 배포(`FULL_TAG`)와 비교해 다르면 멈춥니다.
+- **수정해서 올릴 때마다** 공통지침 11절 '바뀐 부분만 올리고 바뀐 부분만 받기'를 따릅니다(2026-12-28 사용자 지시). 전체 Portable은 실행 환경이나 모델 구성이 바뀔 때, 또는 요청받았을 때만 올립니다.
 - 코드만 바뀐 릴리스: `python installer/build.py code` → `dist/Release/v<버전>/`의 zip·`onmal_update.json`·`SHA256SUMS.txt`를 모두 올립니다. 변경 사항은 CHANGELOG.md에서 읽습니다(`- ` 주요 변경 사항, `  - ` 자세한 내역. 안내 창에 그대로 보이므로 쉬운 말로 짧게).
 - `onmal_update.json`의 기존 항목은 지우거나 뜻을 바꾸지 않습니다. 이미 배포된 옛 버전이 읽습니다.
 - 시험: `tests/update_app_check.py`, `tests/update_notice_check.py`, `tests/update_e2e.ps1`(시험용 Portable 폴더에서만. 공개 뒤 `-Real`로 실제 업데이트까지 확인).

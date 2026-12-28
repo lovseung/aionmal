@@ -191,11 +191,21 @@ def history() -> list[dict]:
     return out
 
 
+FULL_TAG = "v1.29"      # 전체 파일(모델·실행 환경)을 마지막으로 낸 버전의 태그. 전체를 새로 내면 함께 바꾼다
+
+
+def runtime_changed() -> bool:
+    """전체 파일을 낸 뒤로 실행 환경 목록(requirements*.txt)이 바뀌었는지. git 이 답하지 못해도 바뀐 것으로 본다."""
+    return subprocess.run(["git", "diff", "--quiet", FULL_TAG, "--", "requirements*.txt"], cwd=ROOT).returncode != 0
+
+
 def build_code() -> None:
     """프로그램 코드만 바뀐 릴리스: code zip + onmal_update.json + SHA256SUMS.txt. 모델·실행 환경은 그대로라 받지 않는다.
     환경변수 ONMAL_TEST_VERSION·ONMAL_TEST_URL: 버전 번호·주소만 다른 업데이트 시험용(cache/ 에 만듦, 배포하지 않음)."""
     import json
     import zipfile
+    if runtime_changed():
+        sys.exit(f"requirements*.txt 가 {FULL_TAG} 와 다릅니다. 실행 환경이 바뀐 버전은 코드만 낼 수 없으니 전체 파일을 내세요.")
     ver = os.environ.get("ONMAL_TEST_VERSION") or VERSION
     test = ver != VERSION
     out = ROOT / "cache" / "update_test" / f"v{ver}" if test else ROOT / "dist" / "Release" / f"v{ver}"
